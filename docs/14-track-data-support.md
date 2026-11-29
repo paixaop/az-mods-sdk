@@ -29,4 +29,4 @@ use an approximate duration axis. Detail windows use the fixed analysis clock.
 The SDK header gives the operation flags and arguments. The
 [track data guide](13-track-data.md#observations-events-and-commands) covers
 submission and completion. Qualify behavior on the exact firmware and source
-using the [core test guide](https://github.com/Kyle-Hosman/xdj-az-mods/blob/main/docs/CORE-SDK-AUTOMATION.md).
+using the [core test guide](https://github.com/paixaop/xdj-az-mods/blob/main/docs/CORE-SDK-AUTOMATION.md).

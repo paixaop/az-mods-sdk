@@ -5,32 +5,59 @@ with `AZ_HAS` and use the member guard before calling it.
 
 | Getter | Member guard | Responsibility |
 | --- | --- | --- |
-| `library_service(AZ_LIBRARY_ABI)` | `AZ_LIB_HAS` | USB library enumeration, stored data and waveform tickets, events and timing |
+| `library_service(AZ_LIBRARY_ABI)` | `AZ_LIB_HAS` | [USB library enumeration and playlist edits](API.md#the-library-on-a-usb), stored data and waveform tickets, events and timing |
 | `observation_service(AZ_OBSERVATION_ABI)` | `AZ_OBSERVATION_HAS` | Copied deck state, cue snapshots, coherent command targets and status subscriptions |
 | `command_service(AZ_COMMANDS_ABI)` | `AZ_COMMANDS_HAS` | Commands, cancellation, completion and result ownership |
 | `analysis_service(AZ_ANALYSIS_ABI)` | `AZ_ANALYSIS_HAS` | [Phrase and vocal analysis](18-track-analysis.md) |
 
-Service tables are core-owned for the process lifetime. Initialize records
-with the required size and version. Check operation capabilities and field
-validity for each source and load. See the [support matrix](14-track-data-support.md).
+The core owns the service tables for the process lifetime. Initialize records
+with their required `size` and `version`. Use the [support matrix](14-track-data-support.md)
+to interpret capabilities and field validity for the source and load.
 
 ## Identity and stored data
 
-Use `track_resolve(id, stick, content_id, &ref)` on a mod worker with a content
-ID from the same USB library. Stick 0 is USB 1 and stick 1 is USB 2. The source
-and connection generation distinguish the same content ID across ports and
-reconnects. Keep the complete reference and resolve it again after invalidation
-or a process restart.
+1. Use `lib_tracks` to get a content ID from the USB library. On a worker,
+   call `track_resolve(id, stick, content_id, &ref)`. Stick 0 is USB 1 and
+   stick 1 is USB 2. Keep the whole reference and resolve it again after a
+   reconnect, invalidation or process restart.
+2. Call `track_request(id, &ref, components, &ticket)` with the
+   `AZ_DATA_*` mask you need. `AZ_OK` gives you a ticket. Wait for
+   [stored-data events](#callback-delivery) or check `track_acquire` later.
+3. Call `track_acquire(id, ticket, &snapshot)`. `AZ_PENDING` means the
+   provider is still loading. On `AZ_OK`, check each component's
+   `availability` before reading it. The snapshot describes the saved edition.
+   Use [loaded deck status](17-deck-status.md) for live values.
+4. Call `track_release(id, ticket)` once you finish with it. Release tickets
+   that failed or were canceled as well. `track_cancel` cancels only your
+   consumer's work. If a ticket is invalidated, the next acquisition returns
+   `AZ_STALE`. A pointer you already acquired and its nested arrays remain
+   valid through cancellation and invalidation, up to release.
 
-`track_request` queues a component mask without file I/O. `track_acquire` returns
-a borrowed immutable snapshot when ready. The pointer and nested arrays remain
-valid until `track_release`, even after cancellation or invalidation. A new
-acquisition on an invalidated ticket returns `AZ_STALE`. Release cancelled tickets
-and any acquired tickets before returning an initialization failure.
+Keep worker and UI work separate. `track_resolve` reads the USB. The other
+ticket calls try to take a lock without blocking and can return `AZ_BUSY`.
+Retry later if contended. Keep ticket operations out of audio and frame
+callbacks.
 
-Stored data describes the saved edition. The provider checks database, source
-and analysis-file identity before publication and during freshness sweeps.
-Use [loaded deck status](17-deck-status.md) for current native observations.
+This worker helper requests the saved beat grid for a track selected from
+`lib_tracks`. Its caller keeps the ticket only on `AZ_OK`.
+
+```c
+static int request_grid(const az_library_v1 *library, int stick,
+                        uint32_t content_id, uint64_t *ticket)
+{
+    if (!AZ_LIB_HAS(library, track_resolve) || !AZ_LIB_HAS(library, track_request))
+        return AZ_UNSUPPORTED;
+
+    az_track_ref track = { .size = sizeof track, .version = AZ_DATA_VERSION };
+    int status = library->track_resolve(MOD_ID, stick, content_id, &track);
+    if (status != AZ_OK)
+        return status;
+    return library->track_request(MOD_ID, &track, AZ_DATA_GRID, ticket);
+}
+```
+
+The [Library Inspector](https://github.com/paixaop/az-mods-sdk/tree/main/examples/library-inspector)
+shows enumeration, ticket acquisition and release.
 
 ## Availability, provenance and timing
 
@@ -62,17 +89,37 @@ remains unknown. Loaded native phrase maps use the same PSSI mood domain: 1 (hig
 zero-based mood enum before exposing `raw_mood`, so file and loaded-track selectors
 use identical values. Version and stride are separate 16-bit fields. An unknown version marks
 phrases unsupported while other valid requested components remain usable; malformed lengths
-still fail the read. Beat positions are zero-based fractional indexes. Timing helpers interpolate
-between adjacent grid times and reject extrapolation. They therefore handle changing tempo
-and off-grid interval boundaries. Source seconds and beat length are separate from estimated
-playback seconds at the caller's explicit positive rate. A zero rate leaves playback duration
-unavailable. Bar length remains unavailable because no reliable meter model is present.
+still fail the read.
 
 PWAV returns its saved overview height bytes, not RGB or PCM. The overview covers the track
 and its approximate seconds-per-sample uses the library duration divided by sample count.
 The database duration is rounded to seconds; this is not precise waveform timing. Without a
 usable duration the overview waveform is unavailable. Raw mono/RGB/three-band detail and
 all previews use the separate bounded-window service below.
+
+### Convert between time and beats
+
+Check each helper with `AZ_LIB_HAS`. These functions read the acquired
+snapshot without I/O. Keep its ticket until you finish converting.
+
+| Function | Input and result |
+| --- | --- |
+| `time_to_beat(snapshot, time_s, &beat)` | Converts original-track seconds to a zero-based fractional beat index. |
+| `beat_to_time(snapshot, beat, &time_s)` | Converts a zero-based fractional beat index to original-track seconds. |
+| `time_interval(snapshot, start_s, end_s, playback_rate, &interval)` | Measures a range in original-track seconds and adds beat length and estimated playback seconds when available. |
+
+The first two functions interpolate between adjacent times in a ready grid
+with at least two beats. A value outside the grid returns `AZ_NOT_FOUND`.
+`time_to_beat` clamps times that are outside by less than one stored millisecond.
+Both conversions leave the output untouched on failure.
+
+Set `az_time_interval.size` before calling `time_interval`. Check `valid`
+on an `AZ_OK` result. `AZ_INTERVAL_SOURCE` marks source duration.
+`AZ_INTERVAL_BEATS` requires both endpoints to resolve on the grid. Pass
+`NULL` as the snapshot if you only need the source or playback duration.
+Playback duration divides source duration by the supplied positive rate when
+the result is representable. A rate of zero leaves `AZ_INTERVAL_PLAYBACK`
+unset. Bars are unavailable.
 
 ## Detailed waveform windows
 
@@ -85,11 +132,11 @@ with `AZ_LIB_HAS`. The query names `AZ_WAVE_PWV3_MONO` (1), `AZ_WAVE_PWV5_RGB16`
 stored extent. For nonempty data a first column at or beyond the end is invalid; a valid
 zero-column tag accepts only first zero and publishes `AZ_AVAIL_EMPTY`.
 
-PWV3 uses one byte per column: height in bits0–4 and intensity in bits5–7. PWV5 uses
-a big-endian16-bit word with three-bit red/green/blue fields starting at bits13/10/7 and
-five-bit height at bits2–6; the low two bits are preserved without interpretation. PWV7
+PWV3 uses one byte per column. Height is in bits 0–4 and intensity in bits 5–7. PWV5 uses
+a big-endian 16-bit word with three-bit red, green and blue fields starting at bits 13, 10 and 7.
+Height is in bits 2–6. The low two bits are preserved without interpretation. PWV7
 uses three uncalibrated bytes per column, ordered low/mid/high bands. `bytes_per_column`
-is1/2/3 respectively; `data_bytes` is the returned column count times that stride. The source axis is
+is 1, 2 or 3, respectively. `data_bytes` is the returned column count times that stride. The source axis is
 150 columns per second from origin zero: `start_s = first_column / 150.0`,
 `seconds_per_column = 1 / 150.0`. This fixed analysis clock is independent of integer-second
 library duration and pitched playback. It does not promise exact decoder, DAC or UI alignment.
@@ -101,7 +148,7 @@ Bytes 0–1 contain a little-endian header: bits 12–15 hold the layer count (1
 the three low nibbles hold successive symbolic layer IDs. Bytes 2–4 hold the
 corresponding absolute raw magnitudes in descending order, with unused ID and
 magnitude fields zero. IDs 1/2/3/4/5/6/8 mean C/B/A/BC/AC/AB/ABC, where A/B/C
-label PWV7 input bytes 0/1/2. Allzero input produces one ID 8 layer with magnitude 0.
+label PWV7 input bytes 0/1/2. All-zero input produces one ID 8 layer with magnitude 0.
 Byte 5 is SDK-reserved zero; it does not expose the undefined padding in native
 allocations. This format uses the same 150-column/s axis and
 `info.provenance == AZ_PROV_DERIVED`. It supplies neither RGB values nor gain,
@@ -139,6 +186,13 @@ Events identify the waveform component and ticket; asynchronous failures use the
 status codes. No file work occurs in a draw, playback or native notification callback.
 
 ## Observations, events and commands
+
+Use `data_capabilities` on the observation table to probe the running
+provider. Initialize `az_data_capabilities.size` and check the return code.
+The copy contains the `AZ_DATA_*` mask in `stored_components`, the
+`AZ_LIVE_*` mask in `live_fields`, a `commands` mask and ticket and
+snapshot limits. These masks describe what the provider can supply. A current
+load or component may still be pending, unavailable or stale.
 
 Use [status subscriptions](17-deck-status.md) for loaded deck changes and
 `deck_snapshot` or `native_cues` for bounded copies. Unit identity, USB
@@ -256,7 +310,8 @@ context valid for process lifetime. A delivered UI job validates the current tar
 publishes the actual async call result using thread-safe mod state. Submit from initialization or UI input when
 immediate confirmation of admission is needed.
 
-The [inspector Control page](../examples/library-inspector/control.c) demonstrates validation,
+The [inspector Control page](https://github.com/paixaop/az-mods-sdk/blob/main/examples/library-inspector/control.c)
+demonstrates validation,
 refusal handling, malformed successful replies, one acknowledgement and released cleanup.
 
 ### Create cues at explicit source positions

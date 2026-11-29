@@ -1,12 +1,15 @@
 # Public SDK state probe
 
-This development mod reads Master Tempo, Sync, tempo-adjusted BPM and the tempo
-slider-lock setting through the normal public SDK library service. Load and approve it through the normal
-Community Mods flow. It uses no private symbols, native hooks or commands.
+This development mod reads Master Tempo, Sync, tempo-adjusted BPM and the
+tempo slider-lock setting through `deck_snapshot` on the observation service.
+See the [track data guide](../../docs/13-track-data.md#observations-events-and-commands)
+for capabilities and field validity.
 
 Run `python3 -m unittest discover -s tests -p test_public_state_probe.py` from the
 SDK root, then `tools/azmod-pack build examples/public-state-probe` and
 `tools/azmod-pack package examples/public-state-probe`.
+For deck testing, [stage the unpacked package from USB](../../docs/04-testing.md#by-copying-it-to-the-usb)
+and approve it in **Community Mods > Installed**.
 
 The core-managed worker polls logical decks 1–4 once per second, with one public
 snapshot call per deck. It logs changed records and repeats unchanged records

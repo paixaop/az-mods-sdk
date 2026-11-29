@@ -1,11 +1,12 @@
 # Core track analysis
 
-Core owns audio decoding, phrase classification, vocal inference, models,
-background scheduling and publication. A community mod requests computation
-through `core->analysis_service(AZ_ANALYSIS_ABI)`. It does not carry an analysis
-engine or launch a worker. Check `AZ_HAS(core, analysis_service)` and
-`AZ_ANALYSIS_HAS(service, member)` before using each operation. An unsupported
-service or capability is an explicit failure; do not retry through an older API.
+The core decodes audio, computes phrases and vocals, and publishes the results.
+Discover the service with `core->analysis_service(AZ_ANALYSIS_ABI)`. Check
+`AZ_HAS(core, analysis_service)` and `AZ_ANALYSIS_HAS(service, member)`
+before each optional call. To query supported components, stage modes and
+request limits, call `capabilities` with a sized
+`az_analysis_capabilities_v1`. The [analysis client](https://github.com/paixaop/az-mods-sdk/tree/main/examples/analysis-client)
+shows a loaded-track request and result read.
 
 The independent Phrase Extraction and Vocal Extraction switches in Extras
 control automatic loaded-track processing. There is no master switch.
@@ -17,7 +18,10 @@ codec state and returned arrays are additional bounded allocations.
 
 ## Request and observe
 
-Initialize `az_analysis_request_v1.size` and `version`. Select a qualified USB
+Use `request`, `status`, `result`, `cancel` and `release` on the UI thread
+or a mod worker, outside frame and audio callbacks. Initialize
+`az_analysis_request_v1.size` and set `version = AZ_ANALYSIS_REQUEST_VERSION`.
+Select a qualified USB
 library reference with `AZ_ANALYSIS_TRACK`, or a logical deck and accepted
 native load epoch with `AZ_ANALYSIS_DECK`. Select `AZ_DATA_PHRASES`,
 `AZ_ANALYSIS_VOCALS`, or both. Existing populated components and unrelated
@@ -31,9 +35,9 @@ combined work accepts 1/1, 1/2 and 2/1. Invalid or oversubscribed choices fail
 before decoding. These explicit request settings use the same execution engine
 as the built-in feature's `TRACK_ANALYSIS_*` environment controls.
 
-`request` returns a retained request ID on `AZ_OK`. This acknowledges admission,
-not successful analysis. Eight SDK requests may be retained globally, at most
-four per owner. `status` returns queued, running, saved, complete, failed or
+`request` returns a retained request ID on `AZ_OK`. Eight SDK requests may be
+retained globally, at most four per owner. Set the output record's `size` and
+pass the ID to `status` to check for queued, running, saved, complete, failed or
 cancelled state, the qualified source, completed components, and an explicit
 result and diagnostic. Saved components may be waiting for the native library
 transaction's playback gate. Only the final outcome establishes successful
@@ -82,8 +86,11 @@ frames use a 22050 Hz analysis clock and 1024-sample hop with `AZ_VOCAL_LSTM`
 provenance. Activity ranges from 0 to 4; values at least 3 are vocal. All-zero
 activity is valid completed instrumental analysis.
 
-`vocal_intervals` and `vocal_intervals_loaded` return copied half-open original
-track-time intervals. They also read existing PVDI data and matching spectral or
+`vocal_intervals` reads a qualified track reference and
+`vocal_intervals_loaded` reads a logical deck and its accepted load epoch.
+Both read stored data, so call them from a mod worker. Set
+`az_vocal_snapshot_v1.size` before calling. They return copied half-open
+intervals in original-track seconds, including existing PVDI data and matching spectral or
 LSTM provenance. NULL/zero-capacity sizing reads return `AZ_LIMIT`; a valid
 instrumental timeline returns `AZ_OK` with zero intervals. Unknown formats,
 malformed data, stale sources and unsupported firmware remain explicit errors.

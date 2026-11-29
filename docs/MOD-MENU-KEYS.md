@@ -7,7 +7,7 @@ its key reserved.
 
 - `row_lookup(key)` returns a read-only handle, and `row_value(handle)` gives the value
   below. A toggle reads `1` only while it and every toggle above it are on.
-- `row_set()` refuses official rows: only the user can change them.
+- `row_set()` changes only rows owned by the calling mod.
 - Groups (`fps60`, `extras`) hold only other rows and have no value of their own.
 - Your mod's own rows are saved beside these as `<your mod id>:<key>`.
 
@@ -27,13 +27,20 @@ static int smooth_waveforms(void)
 }
 ```
 
-Cores with the append-only `official_setting_read` and `official_setting_write`
-services expose an overlay-thread interface for enumerating and changing official
-value rows. Check each function with `AZ_HAS`. A read includes the configured value,
-effective value and current availability. A write needs the expected configured
-value, runs the official row's change callback when the value changes, and queues
-the core's normal settings save. Earlier cores still offer `row_lookup` and
-`row_value` for reads.
+## Official settings
+
+Check each function with `AZ_HAS` and call it on the overlay thread.
+
+- `official_setting_read(index, &setting)` copies a sized
+  `az_official_setting_v1`. Start at index zero, skip `AZ_EMPTY` and finish
+  on `AZ_NOT_FOUND`. On `AZ_OK`, use `configured` for the saved choice,
+  `effective` for the value in effect, and `available` for current
+  availability.
+- `official_setting_write(id, key, expected, desired)` compares `expected`
+  with the current configured value. Use the value from the last read and
+  refresh the setting on `AZ_STALE`. Invalid values return `AZ_INVALID`.
+  Inactive and forced rows return `AZ_UNSUPPORTED`. A successful change runs
+  the normal row callback and queues settings persistence.
 
 <!-- keys:begin (generated from features.def by keys_test.c --print, in the unit tests) -->
 | key | label | kind | parent | values |

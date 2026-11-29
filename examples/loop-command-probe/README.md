@@ -7,10 +7,10 @@ performs no operation until an explicit request file arrives. It uses only
 `core->command_service(AZ_COMMANDS_ABI)` and its own `core->data_dir`.
 
 Build with `tools/azmod-pack build examples/loop-command-probe`, then package with
-`tools/azmod-pack package examples/loop-command-probe`. Stage through the normal
-loader and Allow UI. The package must be installed on the owned emulator USB so
-the core can supply its genuine data directory before initialization. A missing
-USB/data directory refuses initialization; there is no internal-storage fallback.
+`tools/azmod-pack package examples/loop-command-probe`.
+[Stage the unpacked build](../../docs/04-testing.md#by-copying-it-to-the-usb)
+on the emulator USB and approve it in **Community Mods > Installed**.
+Initialization requires the mod's data directory on that USB.
 
 The ready record is:
 

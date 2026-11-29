@@ -45,6 +45,12 @@ CI runs all of them.
 - Docs: plain US English, short sentences and no em dashes. Each page has to read well both
   on GitHub and on the website.
 
+When you add or change a public service, update the [API reference](docs/API.md) with
+what the caller can do, how to check availability and which thread can call it. Explain
+required inputs, return values and how long any returned data or callback context stays
+valid. Show a call sequence when success spans several calls or a callback. Link to an
+example or service guide when it already shows that sequence.
+
 ## Hygiene
 
 Every push and pull request runs `tools/public-hygiene`. It keeps personal names, dates,

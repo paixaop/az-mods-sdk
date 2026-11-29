@@ -44,6 +44,7 @@ jobs:
       - name: Planted controls, ${{ matrix.pass }}
         # sanitize.sh exits non-zero when a control is not caught; the count also fails
         # the step if a control did not run at all
+        shell: bash
         run: |
           sh tools/harness/sanitize.sh --controls --passes ${{ matrix.pass }} | tee controls.log
           case ${{ matrix.pass }} in plain) want=9 ;; asan) want=3 ;; tsan) want=1 ;; esac

@@ -28,6 +28,7 @@ beat-counter/
 ```
 
 Write the mod in C; the template, SDK headers and test harness use C11.
+Before tagging a release, [point its release workflow to the tested SDK fork and commit](06-publishing.md#2-release-with-a-tag).
 
 The id is 3 to 32 characters drawn from `a-z`, `0-9` and `-`, and cannot be any of `enabled`,
 `azmod`, `azstem`, `az-mods` or `azmods`. It names the mod's folder on the USB, the prefix of
@@ -59,10 +60,11 @@ The core reads the manifest before any of the mod's code runs.
 
 | Field | For this mod |
 |---|---|
-| `firmware`, `hooks` | `["any"]` and `false`: the mod uses services only, so it loads on every firmware AZ-MODS supports. For hook mods, see [Hooks and firmware tags](05-hooks-and-firmware.md) |
+| `api` | `2`, matching `AZ_MOD_ABI` in this SDK and in the core that loads the mod |
+| `firmware`, `hooks` | `["any"]` and `false` for this service-only mod. Feature-specific services can still depend on firmware. See [Hooks and firmware tags](05-hooks-and-firmware.md) for hook mods. |
 | `source` | A public `https://` link to the source. A deck refuses a mod without one (`No source link in azmod.json`) |
-| `summary`, `description` | What users read before installing: up to 119 characters, in plain text |
-| `min_core` | The oldest AZ-MODS release the mod runs on. An older core shows `Needs AZ-MODS <min_core> or newer` and does not load the mod |
+| `summary`, `description` | The summary is one line of up to 119 characters. The optional description is longer plain text for the mod's page. |
+| `min_core` | The oldest AZ-MODS release with the features the mod needs. The loader checks this version and the `api` independently. |
 | `category` | Where the mod is listed in Browse on the deck: `visual` (something on the screen), `controls` (buttons, pads, jog wheels), `audio` (sound, mixing, stems) or `tools` (library, settings, utilities). Without one, the mod is listed under Other |
 | `beta` | Optional. `true` while the mod is not proven stable yet: the deck marks it BETA in Browse and on its page (AZ-MODS 1.2.5 and newer). Remove it, or set `false`, once it is |
 | `shots/*.png` | Not a field: up to 3 screenshots in a `shots/` folder beside `azmod.json`, shown on the mod's page on the deck, AZ-MODS 1.2.5 and newer ([limits](06-publishing.md#the-package)) |

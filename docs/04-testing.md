@@ -1,6 +1,6 @@
 # Testing on your deck
 
-Testing on a deck needs an XDJ-AZ running AZ-MODS 1.2.3 or newer and a USB stick set up by
+Testing on a deck needs an XDJ-AZ running an ABI 2 build of AZ-MODS and a USB stick set up by
 the AZ-MODS desktop app. To work without a deck, use the [XDJ-AZ emulator](08-emulator.md),
 which runs the same core.
 
@@ -14,9 +14,14 @@ to 120x60; theme switches; clock steps; random knob, click, tap and BACK input; 
 screen changes; and a reload in the middle. The clock is simulated (the harness defines
 `clock_gettime`, `time` and `gettimeofday`), 33.3 ms per tick.
 
+The harness uses synthetic library and deck records. It does not run firmware
+providers. Check the mod's behavior when an optional function is absent or
+returns `AZ_UNSUPPORTED`. Use the emulator or deck to verify native command
+delivery, playback and persistence.
+
 | Check | Fails when |
 |---|---|
-| `init` | `init()` returns non-zero, or registers no page, surface or deck-event listener |
+| `init` | The descriptor or registrations are invalid, `init()` returns nonzero, or the mod registers no page, surface or supported listener |
 | `no-crash` | the child dies from a signal or a sanitizer report |
 | `draw-area` | anything is drawn outside the page or surface area |
 | `draw-context` | a drawing service is called outside `on_draw` / `on_paint`, or with another call's context |
@@ -26,6 +31,7 @@ screen changes; and a reload in the middle. The clock is simulated (the harness 
 | `redraw-rate` | `tick` asks for more repaints a second than `MAX_REDRAWS` in the Makefile allows |
 | `log-quiet` | more than 30 log lines in a 1000-tick soak |
 | `api` | a deck number outside 0 to 3, a bad buffer size or settings key, `claim_hook`, `data_dir` / `assets_dir` outside `init`, a registration outside `init` |
+| `functional` | a supplied scenario reports a failed assertion |
 
 A mod should pass all three runs:
 
@@ -106,6 +112,11 @@ USB.
 
 ## Installing a build
 
+Use the USB copy steps for ABI 2 packages from this SDK. The current on-deck
+repository installer checks for `api: 1`, while the ABI 2 core loader requires
+`api: 2`. Keep the manifest at `api: 2` and approve the staged build in
+**Community Mods > Installed**. See the core's [manifest check](https://github.com/paixaop/xdj-az-mods/blob/main/docs/COMMUNITY-MODS-INTERNALS.md#the-manifest-check).
+
 ### By copying it to the USB
 
 ```
@@ -120,8 +131,10 @@ USB.
             data/            made by the deck for the mod's own files (data_dir); never copied
 ```
 
-1. Copy the files above into `MODS/community-mods/<id>/`, or unzip `dist/<id>-<version>.azmod`
-   there (it holds exactly these files).
+1. Run `tools/azmod-pack validate <moddir>` from the SDK root. Copy the manifest,
+   built library, icon and any shipped assets or screenshots into
+   `MODS/community-mods/<id>/`, or unzip the validated
+   `dist/<id>-<version>.azmod` there.
 2. Add the line `community-mods.<id> = on` to `MODS/azmods.cfg`.
 3. Power the deck on with the USB inserted.
 4. In **Mod Menu** (the MOD MENU row on the SOURCE screen) > **Community Mods > Installed**,
@@ -191,7 +204,7 @@ followed by one `mod=<id>|<state>|<version>|<reason>` line per mod.
 | `Not made for this firmware` | `firmware` does not list this deck's tag |
 | `This deck's firmware could not be identified` | the core could not hash EP147's code, so only `"any"` would match and it is not listed |
 | `Needs AZ-MODS <min_core> or newer` | `min_core` is newer than this core |
-| `Made for mod API <n>; this AZ-MODS has 1` | `api` in `azmod.json` is not `1` |
+| `Made for mod API <n>; this AZ-MODS has <m>` | The manifest's `api` differs from the core's ABI. Rebuild with the SDK for that core and package with the matching `api`. |
 | `No source link in azmod.json` | `source` is missing |
 | `Says "any" firmware but also patches code` | `"firmware": ["any"]` with `"hooks": true` |
 | `Missing azmod.json`, `azmod.json is for a different mod id`, `azmod.json ...` | the manifest is missing, names another id, is not one flat JSON object, or has more than 48 keys (`azmod.json has too many keys`) |

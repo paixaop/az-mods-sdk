@@ -50,6 +50,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -1825,7 +1826,8 @@ static int harness_report(void)
     int ok = 1;
     pthread_mutex_lock(&fail_mu);
     for (int k = 0; k < NK; k++) {
-        if (!kmeasured[k]) {
+        /* A scenario can report no cases after recording a failed expectation. */
+        if (!kmeasured[k] && !kfails[k]) {
             printf("CHECK %s NOT-MEASURED\n", KNAME[k]);
             continue;
         }
@@ -1877,6 +1879,64 @@ report:
     return harness_report();
 }
 
+static int wait_for_child(pid_t pid)
+{
+    int status;
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited < 0) {
+        perror("waitpid");
+        return -1;
+    }
+    return status;
+}
+
+static int report_child(int st, int completed)
+{
+    if (st < 0) return 2;
+    if (WIFSIGNALED(st)) {
+        printf("CHECK no-crash FAIL killed by signal %d\n", WTERMSIG(st));
+        return 1;
+    }
+    int code = WIFEXITED(st) ? WEXITSTATUS(st) : 2;
+    if (code > 1 || !completed) {
+        printf("CHECK no-crash FAIL exit status %d%s\n", code,
+               completed ? "" : " before completing checks");
+        return 1;
+    }
+    printf("CHECK no-crash PASS\n");
+    return code;
+}
+
+static int run_in_child(double max_rate, int functional)
+{
+    /* A mod can itself exit with either normal report status. Only the harness
+     * sets this flag after finishing its report, and the parent reads it after waitpid. */
+    void *shared = mmap(NULL, sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (shared == MAP_FAILED) {
+        perror("mmap");
+        return 2;
+    }
+    volatile int *completed = shared;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int code = run(max_rate, functional);
+        *completed = 1;
+        _exit(code);
+    }
+    int result = 2;
+    if (pid < 0) {
+        perror("fork");
+    } else {
+        int status = wait_for_child(pid);
+        result = report_child(status, *completed);
+    }
+    munmap(shared, sizeof(int));
+    return result;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4) {
@@ -1889,24 +1949,5 @@ int main(int argc, char **argv)
     int functional = argc > 4 && !strcmp(argv[4], "--functional");
 
     setvbuf(stdout, NULL, _IONBF, 0);
-    pid_t pid = fork();
-    if (pid < 0) {
-        perror("fork");
-        return 2;
-    }
-    if (pid == 0) _exit(run(max_rate, functional));
-
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-    if (WIFSIGNALED(st)) {
-        printf("CHECK no-crash FAIL killed by signal %d\n", WTERMSIG(st));
-        return 1;
-    }
-    int code = WIFEXITED(st) ? WEXITSTATUS(st) : 2;
-    if (code > 1) {
-        printf("CHECK no-crash FAIL exit status %d\n", code);
-        return 1;
-    }
-    printf("CHECK no-crash PASS\n");
-    return code;
+    return run_in_child(max_rate, functional);
 }

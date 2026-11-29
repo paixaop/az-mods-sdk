@@ -12,7 +12,8 @@
 | `azmod-pack` | `tools/azmod-pack` | `tools\azmod-pack.cmd` (PowerShell or Command Prompt) | `tools/azmod-pack` |
 
 `azmod-pack` and the SDK's other tools use only the Python standard library (3.8 or newer).
-Building these docs as a website requires Python 3.11 or newer ([CONTRIBUTING](https://github.com/Kyle-Hosman/az-mods-sdk/blob/main/CONTRIBUTING.md)).
+Building these docs as a website requires Python 3.11 or newer. See
+[CONTRIBUTING](https://github.com/paixaop/az-mods-sdk/blob/main/CONTRIBUTING.md).
 
 Emulated arm64 is slower but produces the same bytes.
 
@@ -35,7 +36,7 @@ glibc 2.27). Later builds reuse it.
 3. In Terminal, run:
 
    ```sh
-   git clone https://github.com/Kyle-Hosman/az-mods-sdk
+   git clone https://github.com/paixaop/az-mods-sdk
    cd az-mods-sdk
    tools/azmod-pack build template
    ```
@@ -51,7 +52,7 @@ glibc 2.27). Later builds reuse it.
    run:
 
    ```powershell
-   git clone https://github.com/Kyle-Hosman/az-mods-sdk
+   git clone https://github.com/paixaop/az-mods-sdk
    cd az-mods-sdk
    tools\azmod-pack.cmd build template
    ```
@@ -75,7 +76,7 @@ glibc 2.27). Later builds reuse it.
 3. Install git, Python 3 and clang from the distribution's packages, then run:
 
    ```sh
-   git clone https://github.com/Kyle-Hosman/az-mods-sdk
+   git clone https://github.com/paixaop/az-mods-sdk
    cd az-mods-sdk
    tools/azmod-pack build template
    ```

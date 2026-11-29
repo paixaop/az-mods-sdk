@@ -1,7 +1,6 @@
 site_name: AZ-MODS Docs
-site_description: Build, test and publish mods for the XDJ-AZ.
-site_url: https://kyle-hosman.github.io/az-mods-sdk/
-repo_url: https://github.com/Kyle-Hosman/az-mods-sdk
+site_description: Learn what the XDJ-AZ mod SDK provides and how to use it.
+repo_url: https://github.com/paixaop/az-mods-sdk
 repo_name: az-mods-sdk
 edit_uri: edit/main/docs/
 
@@ -89,18 +88,19 @@ nav:
       - FAQ and troubleshooting: 07-faq.md
       - XDJ-AZ emulator: 08-emulator.md
       - Logs: 09-logs.md
-  - Reference:
-      - SDK architecture: architecture.md
+  - SDK reference:
       - API reference: API.md
+      - SDK architecture: architecture.md
       - Shared library service: 13-track-data.md
       - Real-time deck listeners: 17-deck-status.md
       - Track data support matrix: 14-track-data-support.md
       - Track analysis: 18-track-analysis.md
       - Mod Menu keys: MOD-MENU-KEYS.md
+  - Core and firmware reference:
       - The deck program: reference.md
       - Addresses: reference-addresses.md
       - Objects: reference-objects.md
       - Control frames: reference-frames.md
       - Reading the program: reference-static-re.md
       - AZ-MODS internals: internals.md
-      - C complexity and coverage checks: CRAP.md
+  - C complexity and coverage checks: CRAP.md
