@@ -1,7 +1,7 @@
 # Hello AZ
 
-The template mod of the [AZ-MODS SDK](https://github.com/Kyle-Hosman/az-mods-sdk):
-`azmod-pack new` copies this folder under a new id.
+`azmod-pack new` copies this [AZ-MODS SDK](../README.md) template under a
+new id.
 
 A page under **Mod Menu > Community Mods > Installed > Hello AZ** with one setting (show track
 titles) and a live list of each loaded deck's BPM and track title. It reads deck state through
@@ -22,9 +22,14 @@ From the SDK:
 
 ```sh
 tools/azmod-pack build template
-tools/azmod-pack package template --github your-name/your-repo
+tools/azmod-pack package template
 make -C template test AZ_SDK="$PWD"      # the host test harness (needs clang)
 ```
+
+The package builds for an ABI 2 core. For deck testing, follow the
+[USB install steps](../docs/04-testing.md#by-copying-it-to-the-usb).
+Before publishing a mod based on this template, replace the placeholder
+metadata and icon and [configure the release workflow](../docs/06-publishing.md#2-release-with-a-tag).
 
 ## Files
 

@@ -21,7 +21,7 @@ file system builds much faster than one under `/mnt/c`.
 
 Use C11. The build container supplies GCC 7.5, and the template compiles `.c` files
 with the C compiler. The headers, examples, tests and community mods use C.
-[`tests/c/hello-decks`](https://github.com/Kyle-Hosman/az-mods-sdk/tree/main/tests/c/hello-decks/)
+[`tests/c/hello-decks`](https://github.com/paixaop/az-mods-sdk/tree/main/tests/c/hello-decks)
 displays each deck's BPM and runs through the same build, validation and sanitizer checks
 as the template. Initialize resources in `init()`, return errors explicitly, and release
 owned resources on every failure path.
@@ -118,9 +118,10 @@ when Community Mods opens (at most every 10 minutes, at once after a failed read
 
 ### Do users have to restart after installing?
 
-Yes. Mods load when EP147 starts, so an install, update, Allow or Turn off takes effect at the
-next **Reload now**. The deck asks first, because a reload stops the music and unloads the
-tracks.
+Installing or updating a mod and approving its build take effect after
+**Reload now**. The deck asks first because a reload stops playback and
+unloads tracks. Cores with live disable can [turn off a compatible mod](API.md#turning-a-mod-off-live-stop)
+without restarting.
 
 ### The deck says the package does not match
 
@@ -150,4 +151,4 @@ repositories every deck shows by default.
 
 Ask questions on the [AZ-MODS Discord](https://discord.gg/SGBxQPK24J). For a bug or a
 concrete request, open an
-[issue on the SDK repository](https://github.com/Kyle-Hosman/az-mods-sdk/issues).
+[issue on the SDK repository](https://github.com/paixaop/az-mods-sdk/issues).

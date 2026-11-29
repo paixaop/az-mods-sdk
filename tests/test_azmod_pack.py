@@ -665,10 +665,16 @@ class Packaging(unittest.TestCase):
             r = ap.Report()
             ap.check_repo_entry(entry, r, "entry")
             self.assertTrue(r.ok, r.errors)
-            if ap.PACKAGE_FORMAT == "zip":
-                with zipfile.ZipFile(pkg) as z:
-                    self.assertEqual(sorted(z.namelist()),
-                                     ["LICENSE", "azmod.json", "hello-az.so", "icon.png"])
+            self.assertTrue(zipfile.is_zipfile(pkg), "the .azmod package must be a ZIP archive")
+            with zipfile.ZipFile(pkg) as z:
+                self.assertEqual(z.namelist(), ["LICENSE", "azmod.json", "hello-az.so", "icon.png"])
+                for member in z.infolist():
+                    with self.subTest(member=member.filename):
+                        self.assertEqual(member.date_time, (1980, 1, 1, 0, 0, 0))
+                        self.assertEqual(member.compress_type, zipfile.ZIP_STORED)
+                        self.assertEqual(member.create_system, 3)  # Unix mode bits.
+                        mode = 0o100755 if member.filename == "hello-az.so" else 0o100644
+                        self.assertEqual(member.external_attr >> 16, mode)
 
     def test_assets_ship_and_are_checked(self):
         with ModDir() as md:

@@ -25,13 +25,22 @@ Build, test and publish mods for the XDJ-AZ.
 
 The [Guidelines](GUIDELINES.md) cover what keeps a mod stable.
 
+## Services
+
+- [Stored track data and native commands](13-track-data.md)
+- [Loaded deck status](17-deck-status.md)
+- [Background track analysis](18-track-analysis.md)
+- [USB library and playlist editing](API.md#the-library-on-a-usb)
+- [Native source browser and providers](API.md#source-browser)
+
 ## Repositories
 
 | Repository | What it is |
 |---|---|
-| [xdj-az-mods](https://github.com/Kyle-Hosman/xdj-az-mods) | AZ-MODS itself: releases, issues and the source, including the core that loads mods |
+| [xdj-az-mods](https://github.com/paixaop/xdj-az-mods) | The matching AZ-MODS core and its documentation |
 | [xdj-az-emu](https://github.com/Kyle-Hosman/xdj-az-emu) | The XDJ-AZ emulator: the deck's program on your computer, for building and testing mods |
-| [az-mods-sdk](https://github.com/Kyle-Hosman/az-mods-sdk) | The SDK: the `azmod-mod.h` header, the build container, the template mod, the `azmod-pack` tool, and this guide's source |
+| [az-mods-sdk](https://github.com/paixaop/az-mods-sdk) | The SDK: public headers, build container, template, packaging tool and this guide |
+| [az-mods](https://github.com/paixaop/az-mods) | Community mods that use this SDK |
 | [az-mods-examples](https://github.com/Kyle-Hosman/az-mods-examples) | Example mods covering the services, with their test scenarios |
 | [az-mods-index](https://github.com/Kyle-Hosman/az-mods-index) | The Mod Index: repositories every deck shows by default, an optional route for publishing |
 

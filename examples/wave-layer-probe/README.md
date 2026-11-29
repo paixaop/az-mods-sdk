@@ -77,9 +77,9 @@ The future emulator procedure is prepared, not executed by these host tests:
 1. Build/package this directory with the coordinated pinned SDK toolchain and
    core/header packet: `tools/azmod-pack build examples/wave-layer-probe`, then
    `tools/azmod-pack package examples/wave-layer-probe`.
-2. Install through normal Community Mods handling, select Allow for the exact new
-   package and apply/reload through that supported flow. Retain the package/core
-   hashes and show that the restarted EP147 PID differs from the pre-apply PID.
+2. [Stage the unpacked build from USB](../../docs/04-testing.md#by-copying-it-to-the-usb),
+   then select **Allow** and **Reload now**. Retain the package and core hashes.
+   Check that EP147's PID changed after the reload.
 3. With the intended local library available on explicitly selected public port0,
    collect the bounded `SDK_PUBLIC_WAVE v=1` sequence. Require final PASS with
    outstanding0, inspect all queried/returned refs,3/8 geometry and FILE/DERIVED

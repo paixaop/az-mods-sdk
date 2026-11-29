@@ -1,35 +1,49 @@
 # Listening to a loaded deck
 
-A deck-status subscription delivers the current state and subsequent changes on logical decks 0–3. A mod can listen to the physical deck with no tick, worker, open screen or outstanding command. Check the observation service and its subscription members at runtime. A field's supported bit and availability describe what the running firmware and source can actually supply.
+A deck-status subscription delivers the current state and later changes on
+logical decks 0–3. Subscribe to specific decks and topics during initialization
+or a core UI callback. The core delivers updates on the UI thread even when
+the mod has no tick, worker or open screen.
 
 ```c
 #include "azmod-data-helpers.h"
 
 #define ID "loop-watch"
 static az_deck_subscription subscription;
-static int engaged[4];
+static int engaged[4] = { -1, -1, -1, -1 };
 
 static void changed(const az_deck_status_event_v1 *event, void *user)
 {
     const az_status_loop_v1 *loop;
-    if (!az_read_event_loop(event, &loop)) return;
+    if (!az_read_event_loop(event, &loop))
+        return;
     int on;
     ((int *)user)[event->deck] = az_read_event_loop_engaged(event, &on) ? on : -1;
 }
 
 static int init(const az_core_v1 *core)
 {
-    if (!AZ_HAS(core, observation_service)) return -1;
+    if (!AZ_HAS(core, observation_service))
+        return 1;
     const az_observation_v1 *obs = core->observation_service(AZ_OBSERVATION_ABI);
-    if (!AZ_OBSERVATION_HAS(obs, on_deck_status) || !AZ_OBSERVATION_HAS(obs, deck_status_release)) return -1;
+    if (!AZ_OBSERVATION_HAS(obs, on_deck_status) ||
+        !AZ_OBSERVATION_HAS(obs, deck_status_release))
+        return 1;
     const az_deck_watch_v1 watch = {
-        sizeof watch, AZ_DATA_VERSION, AZ_STATUS_ALL_DECKS, 0, AZ_STATUS_TOPIC(AZ_STATUS_LOOP)
+        .size = sizeof watch,
+        .version = AZ_DATA_VERSION,
+        .deck_mask = AZ_STATUS_ALL_DECKS,
+        .topics = AZ_STATUS_TOPIC(AZ_STATUS_LOOP),
     };
-    return obs->on_deck_status(ID, &watch, changed, engaged, &subscription) == AZ_OK ? 0 : -1;
+    return obs->on_deck_status(ID, &watch, changed, engaged, &subscription) == AZ_OK ? 0 : 1;
 }
 ```
 
-Pass the mod ID, a size/version-tagged watch, a function in the mod, its user pointer, and an output handle. An error leaves the handle untouched. Register in init or a callback on the core UI thread. To stop, call `obs->deck_status_release(ID, subscription)` on that thread. You may release from inside the callback. Values, text and arrays belong to the core through the callback's return. Copy anything you want to retain.
+Pass the mod ID, the watch, a callback in the mod, its user pointer and an
+output handle. An error leaves the handle untouched. To unsubscribe, call
+`obs->deck_status_release(ID, subscription)` on the UI thread. You can
+release from inside the callback. The core owns the values, text and arrays
+until the callback returns. Copy what you need later.
 
 ## Reading events
 
@@ -37,7 +51,14 @@ Pass the mod ID, a size/version-tagged watch, a function in the mod, its user po
 - **CHANGE** identifies the selected topics and fields that changed. The full view reflects that publication. For example, `event->view->loop->retained_out_info.info.availability` says whether OUT exists. Test `loop->header.changed & az_status_field_bit(AZ_STATUS_LOOP_ENGAGED)` for an engagement change. Field selectors are local to their topic and the named bits are obtained with `az_status_field_bit`.
 - **RESYNC** replaces the selected view after history loss. Inspect `lost_topics` and `loss_reason` and replace local state with the view delivered. The next changes are strictly after that cut.
 
-Use named fields and their `*_info` receipts. EMPTY confirms absence, READY permits reading the value, and LOADING, STALE, FAILED and UNSUPPORTED are separate states. A valid IN at zero and a disengaged loop both carry real values. The optional readers preserve their outputs on failure. `az_read_event_loop_point` distinguishes retained IN/OUT from the currently working bounds. Continuous head updates use the requested 1–30 Hz ceiling (0 selects 30 Hz). Discrete transitions can arrive between those updates. [No-tick loop example](https://github.com/Kyle-Hosman/az-mods-sdk/tree/main/examples/loop-watch)
+Use named fields and their `*_info` receipts. EMPTY confirms absence and READY
+permits reading the value. Handle LOADING, STALE, FAILED and UNSUPPORTED
+separately. An IN at zero and a disengaged loop both carry real values.
+The optional readers preserve their outputs on failure. Use
+`az_read_event_loop_point` to read retained IN/OUT or the working bounds.
+Set `position_hz` to cap continuous head updates at 1–30 Hz (0 selects 30 Hz).
+Discrete transitions can arrive between those updates.
+See [Loop Watch](https://github.com/paixaop/az-mods-sdk/tree/main/examples/loop-watch).
 
 When `LOAD.state` is READY with NATIVE provenance and equals `AZ_STATUS_LOAD_LOADED`, the event's nonzero `load_epoch` is the matched `native_load_generation`. A READY `LOAD.track` with `AZ_STATUS_LOAD_SCOPE` and `scope_id == event->load_epoch` supplies the qualified library identity for that load. The native generation alone does not establish a USB or library association. INITIAL, CHANGE and RESYNC retain the epoch of the image they deliver.
 
@@ -77,4 +98,8 @@ static void phrase_changed(const az_deck_status_event_v1 *event, void *user)
 }
 ```
 
-The library inspector’s **Live decks** page follows the selected logical deck’s transport, working loop, cue collections, grid, phrases and overview. Turn the knob to change deck and click to change page. Its USB pages inspect a separately selected library track. [Deck-status firmware and source evidence](https://github.com/Kyle-Hosman/xdj-az-mods/blob/main/docs/CORE-SDK-DECK-STATUS.md)
+The Library Inspector's **Live decks** page follows the selected logical
+deck's transport, working loop, cue collections, grid, phrases and overview.
+Its USB pages inspect a separately selected library track.
+See [Library Inspector](https://github.com/paixaop/az-mods-sdk/tree/main/examples/library-inspector)
+and [deck-status firmware and source evidence](https://github.com/paixaop/xdj-az-mods/blob/main/docs/CORE-SDK-DECK-STATUS.md).

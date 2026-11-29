@@ -4,26 +4,22 @@ This SDK builds mods for the XDJ-AZ running AZ-MODS. It contains the header,
 the build container, a template mod and the packaging tool.
 
 A mod is a shared library (`<id>.so`), a manifest and an icon, packed into one `.azmod`
-file. Users browse and install mods on the deck (Mod Menu > Community Mods) or with the
-AZ-MODS desktop app. The AZ-MODS core loads each installed mod into EP147 and gives it these
+file. The AZ-MODS core loads approved mods into EP147 and gives them these
 services: settings and a log, rows and a page in the Mod Menu, deck state and events, the
 control buses and the touch screen, surfaces (overlays on EP147's screen), other programs,
 the rekordbox library, and each deck's audio.
 
-The [SDK architecture diagram and function map](docs/architecture.md) traces a mod from its
-source to the running deck and shows which calls cross the mod/core boundary.
-
 The [developer guide](docs/README.md) covers setup on macOS, Windows and Linux, the first
-mod, testing, hooks, publishing and the FAQ. The [Guidelines](docs/GUIDELINES.md) cover
-what keeps a mod stable.
-The same guide is on the web at
-[kyle-hosman.github.io/az-mods-sdk](https://kyle-hosman.github.io/az-mods-sdk/).
+mod, testing, hooks, publishing and the FAQ. Use the [API reference](docs/API.md)
+to find functions for a task, check which thread can call them and see how to
+handle their results. The [SDK architecture](docs/architecture.md) explains the
+boundary between the public services and the core.
 
 ## Contents
 
 | Path | |
 |---|---|
-| `include/azmod-mod.h` | the one header a mod includes (ABI version 2) |
+| `include/azmod-mod.h` | the main public header (ABI version 2) |
 | `docker/Dockerfile` | the build container: the C compiler and C library official AZ-MODS releases use |
 | `template/` | `hello-az`, a complete mod: a settings page with a checkbox, and a live BPM and title readout for each deck |
 | `template/.github/workflows/release.yml` | push a tag, get a release with the `.azmod` attached |
@@ -47,7 +43,7 @@ Install Docker, Python 3 and git as described in [Set up your environment](docs/
 then run:
 
 ```sh
-git clone https://github.com/Kyle-Hosman/az-mods-sdk
+git clone https://github.com/paixaop/az-mods-sdk
 cd az-mods-sdk
 
 # Windows (PowerShell): tools\azmod-pack.cmd in place of tools/azmod-pack
@@ -62,10 +58,14 @@ tools/azmod-pack build ../beat-counter
 tools/azmod-pack package ../beat-counter
 ```
 
-To install `dist/beat-counter-0.1.0.azmod` on a deck, see [Testing on your deck](docs/04-testing.md).
+This SDK builds mods for an ABI 2 core. Use the matching
+[AZ-MODS core](https://github.com/paixaop/xdj-az-mods) and
+[copy the unpacked test build to the USB](docs/04-testing.md#by-copying-it-to-the-usb).
+The current on-deck repository package installer still checks for ABI 1.
 
-A published mod is a GitHub release that users add by repository, and it can also go in the
-Mod Index: see [Packaging and publishing](docs/06-publishing.md). `azmod-pack` refuses to
+A published mod can provide a GitHub release and a repository entry. See
+[Packaging and publishing](docs/06-publishing.md) for the format and installer
+requirements. `azmod-pack` refuses to
 build a package for publishing (`--github OWNER/REPO`) until `summary`, `description` and
 `icon.png` are the mod's own, because users read them before installing. `source` points at the
 mod's public source.
@@ -84,10 +84,10 @@ azmod-pack repo check REPO.json | OWNER/REPO [--download] [--cafile PEM]   check
 azmod-pack list check azmods-repos.json [--download] [--cafile PEM]   check the Mod Index
 ```
 
-`validate` runs every check a deck runs before it loads a mod: the manifest, an aarch64
-shared library, the entry point as the only export, none of the names the core interposes,
-only the allowed libraries, and at most 16 MB. A mod that passes is not refused on the deck
-for any of these reasons.
+`validate` checks the manifest and library for the ABI 2 core loader. It checks
+the aarch64 architecture, exported symbols, core-interposed names, allowed
+libraries and the 16 MB size limit. The repository installer has its own
+manifest and download checks.
 
 It also checks what a deck discovers only when loading fails, or never: no symbol version
 newer than the deck's C library, no RPATH or text relocations, and the icon. The full list is
@@ -118,7 +118,8 @@ The libraries in `tests/fixtures/bin/` are real builds from the container
 
 | Repository | |
 |---|---|
-| [xdj-az-mods](https://github.com/Kyle-Hosman/xdj-az-mods) | AZ-MODS itself: install, features, releases |
+| [xdj-az-mods](https://github.com/paixaop/xdj-az-mods) | The matching AZ-MODS core and its documentation |
+| [az-mods](https://github.com/paixaop/az-mods) | Community mods that use this SDK |
 | [xdj-az-emu](https://github.com/Kyle-Hosman/xdj-az-emu) | the XDJ-AZ emulator: EP147 on a computer |
 | [az-mods-examples](https://github.com/Kyle-Hosman/az-mods-examples) | example mods built with the SDK |
 | [az-mods-index](https://github.com/Kyle-Hosman/az-mods-index) | the Mod Index of repositories decks show by default |
@@ -133,9 +134,7 @@ which is GPL-3.0, so a published mod ships its source under the GPL-3.0. For a s
 
 ## The docs website
 
-The guide is also published as a website,
-[AZ-MODS Docs](https://kyle-hosman.github.io/az-mods-sdk/), which
-[MkDocs Material](https://squidfunk.github.io/mkdocs-material/) builds from `docs/`:
+Build this guide locally with [MkDocs Material](https://squidfunk.github.io/mkdocs-material/).
 
 ```sh
 pip install -r docs/requirements.txt   # Python 3.11 or newer
@@ -143,7 +142,6 @@ mkdocs serve            # http://127.0.0.1:8000, rebuilds on every edit
 mkdocs build --strict   # what CI runs: a broken link or page fails the build
 ```
 
-Every page also reads correctly on GitHub. On the website, links to files outside `docs/`
-(such as `../include/azmod-mod.h`) point at GitHub instead (`docs/_hooks.py`).
+The Markdown pages can also be read on GitHub.
 
 <p align="center"><sub>Not affiliated with AlphaTheta, Pioneer DJ or rekordbox; trademarks belong to their owners.</sub></p>

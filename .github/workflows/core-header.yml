@@ -28,6 +28,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang llvm libsqlite3-dev libx11-dev xauth xvfb
           sudo sysctl -w vm.mmap_rnd_bits=28
+      - name: Install uv for pinned scorer dependencies
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
       - name: Run SDK unit and provider tests
         env:
           AZ_COMMAND_REAL_X: '1'
@@ -39,11 +41,15 @@ jobs:
           mkdir -p "$compiler_dir"
           ln -s "$(command -v "$HOST_CC")" "$compiler_dir/cc"
           export PATH="$compiler_dir:$PATH"
-          xvfb-run -a python3 - <<'PY'
+          xvfb-run -a uv run --with lizard==1.23.0 \
+            --with 'crapper @ git+https://github.com/unclebob/crapper.git@c757ec79a6c15dc815238bbd9c2f4601eb54d3cc' \
+            python3 - <<'PY'
           import unittest
 
           required = {
               "test_command_completion": 3,
+              "test_crap_score": 16,
+              "test_harness_soak": 5,
               "test_public_cue_provider": 2,
               "test_public_wave_layer_engine": 2,
               "test_public_wave_layer_full_provider": 2,

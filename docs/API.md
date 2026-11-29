@@ -1,16 +1,27 @@
 # API reference (ABI version 2)
 
-For filtered live deck callbacks and optional event readers, see [Listening to a loaded deck](17-deck-status.md).
-For loaded USB/Beatport analysis leases and native phrase publication, see
-[Background track analysis](18-track-analysis.md).
+Include [`azmod-mod.h`](https://github.com/paixaop/az-mods-sdk/blob/main/include/azmod-mod.h)
+and store the `az_core_v1` pointer passed to `init()`. The header defines the
+public ABI. This page explains when to call each service, how to check support
+and how long returned data stays valid.
+See [Guidelines](GUIDELINES.md) for callback and crash-safety rules.
 
-Everything a mod can use is declared in [`include/azmod-mod.h`](https://github.com/Kyle-Hosman/az-mods-sdk/blob/main/include/azmod-mod.h),
-along with what each piece does, where it may be called from and how fast it must return.
-Where the header's comments and this page disagree, the header is correct; an issue on the SDK
-repository gets the page fixed. For crash-safety rules, see [Guidelines](GUIDELINES.md).
+| To do this | Start with |
+| --- | --- |
+| Add settings or a page | [`cfg_get` and `cfg_set`](#settings), [`register_row`](#rows-in-the-mod-menu), [`register_screen`](#your-page), [`official_setting_read` and `official_setting_write`](MOD-MENU-KEYS.md) |
+| Ask for text or add a source | [`text_entry`](#native-text-entry), [`source_service`](#source-browser) |
+| React to a loaded deck | [`on_deck_status` and `deck_status_release`](17-deck-status.md) |
+| Read a deck or prepare a command | [`deck_snapshot`, `native_cues` and `command_target`](13-track-data.md#observations-events-and-commands) |
+| Read a USB track's saved data | [`track_resolve`, `track_request` and `track_acquire`](13-track-data.md#identity-and-stored-data), [`waveform_request` and `waveform_acquire`](13-track-data.md#detailed-waveform-windows) |
+| Change a loop or cue | [`command_submit_async` and `command_acknowledge`](13-track-data.md#asynchronous-command-ownership), [`cue_batch_submit_async`](13-track-data.md#create-cues-at-explicit-source-positions) |
+| Browse or edit a USB playlist | [`lib_playlists` and `lib_tracks`](#the-library-on-a-usb), [`playlist_order` and `playlist_move`](#ordered-usb-playlist-edits), [`playlist_copy`](#ordered-copy-into-a-playlist-folder), [`playlist_children` and `playlist_edit`](#playlist-and-folder-edits) |
+| Open Plan Set from a USB playlist | [`on_plan_set` and `plan_set_resolve`](#plan-set-on-a-usb-playlist) |
+| Request phrases or vocals | [`analysis_service`](18-track-analysis.md) |
+| Set up remembered Beatport login | [`beatport_login_service`](#beatport-login-service) |
 
 - [Threads and timing](#threads-and-timing)
 - [Your descriptor: `az_mod_v1`](#your-descriptor-az_mod_v1)
+- [Turning a mod off live: `stop()`](#turning-a-mod-off-live-stop)
 - [Core services: `az_core_v1`](#core-services-az_core_v1)
   - [Rows in the Mod Menu](#rows-in-the-mod-menu), [control frames](#control-frames-filters),
     [touch](#touch-and-pointer), [surfaces](#what-is-on-screen-and-surfaces),
@@ -20,13 +31,16 @@ repository gets the page fixed. For crash-safety rules, see [Guidelines](GUIDELI
 - [Your page: `az_screen_v1`](#your-page-az_screen_v1)
 - [Control frames: `on_frame`](#control-frames-on_frame)
 - [Versioning and `AZ_HAS`](#versioning-and-az_has)
+- [Track data and native services](#track-data-and-native-services)
+- [Public helpers](#public-helpers)
 
 ## Threads and timing
 
 | Callback | Called | Thread | Budget |
 |---|---|---|---|
-| `az_mod_v1_entry()` | once, right after the core loads the library | the core's UI thread | return a pointer to a static struct, nothing else |
-| `init(core)` | once, before any other callback | the core's UI thread | setup only; keep it under a few milliseconds |
+| `az_mod_v1_entry()` | right after the core loads the library | the core's UI thread | return a pointer to a static struct |
+| `init(core)` | before other callbacks, including on live re-enable | the core's UI thread | setup only, under a few milliseconds |
+| `stop()` | during live disable when supported | the core's UI thread | signal workers to stop and reset state for the next `init()` |
 | `tick()` | periodically, up to about 30 times a second; the rate varies | the core's UI thread | well under 1 ms |
 | `on_draw`, `on_input`, `on_enter` | while your page is the active Mod Menu screen | the core's UI thread | `on_draw` well under a frame (a few ms) |
 | `on_frame(bus, frame, len)` | for each control-surface frame | the deck's I/O path | microseconds |
@@ -87,8 +101,8 @@ const az_mod_v1 *az_mod_v1_entry(void) { return &MOD; }
 - `fw_tags`: a `NULL`-terminated list of the firmware tags you tested on, or
   `{ "any", NULL }` for a mod that uses only core services. It must agree with `"firmware"`
   in `azmod.json`. See [Hooks and firmware tags](05-hooks-and-firmware.md).
-- `init`: called once with the core's services. Claim hooks, register the page and read
-  settings here.
+- `init`: called with the core's services on each activation. Claim hooks, register the page
+  and read settings here.
     - Return `0` to stay loaded. Any other value means the core doesn't call the mod again
       and shows the number as the reason (`Its init() returned 2`).
     - The library isn't unloaded, because a thread or pointer it left behind may still point
@@ -98,6 +112,7 @@ const az_mod_v1 *az_mod_v1_entry(void) { return &MOD; }
 - `tick`: called periodically, up to about 30 times a second at a varying rate; time with a
   monotonic clock, not by counting calls. For bookkeeping only. May be `NULL`.
 - `on_frame`: control-surface frames (below). May be `NULL`.
+- `stop`: optional cleanup for [live disable](#turning-a-mod-off-live-stop).
 
 `az_mod_v1_entry` is the only exported symbol. The header declares it with `AZ_MOD_EXPORT`,
 so a definition stays visible under `-fvisibility=hidden`.
@@ -152,7 +167,7 @@ replace an unknown with a guess.**
 
 | Field | Meaning |
 |---|---|
-| `abi` | The core's ABI version (`1`). |
+| `abi` | The core's ABI version. This header uses `AZ_MOD_ABI` (2). |
 | `size` | `sizeof(az_core_v1)` in the core you are running on. Used by `AZ_HAS`. |
 
 ### Deck identity
@@ -416,9 +431,9 @@ dark. Prefer `color()` for drawing; use this only to choose between two looks.
 
 ### Added in core 1.2.3
 
-The services below come after `ui_theme` in the table. 1.2.3 is the first release that
-loads mods built with the SDK, so every deck that runs such a mod has them. A mod that should
-also run on a core built without them checks for them with `AZ_HAS`.
+The services below appear after `ui_theme` in the table. Core 1.2.3 introduced
+the first community mod services. Newer entries have individual runtime
+requirements. Use `AZ_HAS` before calling them.
 
 The examples assume `static const az_core_v1 *C;` set in `init`, and `MOD_ID` defined as
 the mod's id, as in the template.
@@ -959,11 +974,10 @@ static int start_helper(void)
 
 #### The library on a USB
 
-These services read the rekordbox library (`PIONEER/rekordbox/exportLibrary.db`) on the
-USBs, read-only.
-
-They read the USB, so call them from one of the mod's own threads (`thread_start`); on the UI
-thread they are refused.
+These two functions enumerate the rekordbox OneLibrary export
+(`PIONEER/rekordbox/exportLibrary.db`). Call them from a mod worker started with
+`thread_start`. The core also exposes these reads on `az_library_v1`. Use
+the [playlist edit functions](#playlist-and-folder-edits) to change a playlist or folder.
 
 **`int lib_playlists(const char *id, int stick, int (*fn)(int pl_id, int parent, const char *name, int folder, void *user), void *user)`**
 
@@ -991,52 +1005,154 @@ Calls `fn` for each track of a playlist, in the DJ's order.
 | `bpm` | the library's tempo (`bpmx100 / 100`) |
 | `len_s` | the track length in seconds, from the library |
 
-**Plan Set on a USB playlist**
+For both functions, `stick` is 0 for USB 1 or 1 for USB 2. The core copies the rows
+and closes its read-only connection before calling `fn` on your worker, inside
+the original call. Return nonzero from `fn` to stop enumeration.
 
-Check `AZ_HAS(core, on_plan_set)` and `AZ_HAS(core, plan_set_resolve)`. A mod may register the Plan Set action during init. The core shows **PLAN SET** in the native MENU on a highlighted USB playlist or inside its track list. The handler runs on the overlay thread after the native menu closes. Copy the target record and resolve it on a mod worker. Pass the returned USB port and target playlist ID to `playlist_order` and verify both source identity fields match. Treat the target mount as opaque. The handler can open a surface limited to `AZ_VIEW_BROWSE` and return to the playlist by releasing its focus and hiding it.
-
-**Ordered USB playlist edits via `az_library_v1`**
-
-Check for all three optional entries with `AZ_LIB_HAS`. Call `playlist_order` on a mod worker with the USB port, playlist ID and zero-based page offset. It returns one-based positions, exact entry IDs, a whole-order revision and the source generation and library ID. Compare those values across pages. The order is bounded to 20,000 entries and each page to `AZ_PLAYLIST_PAGE_LIMIT`.
-
-Call `playlist_move` on a mod worker with that order identity, the selected occurrence, and the old and final positions. `AZ_PENDING` returns a receipt without claiming the edit has run. Poll `playlist_move_status` until terminal. A later accepted move replaces the retained result. Playlist Editing must be enabled. The native editor runs its backup, move, readback and undo bookkeeping. The receipt reports the OneLibrary outcome and Device Library sync separately. Read the order again after an uncertain result.
-
-**`int lib_spool_kick(const char *id, int stick)`**
-
-Asks the core to apply the library spool now (below).
-
-- Returns `0` when asked.
-
-For all three, `stick` is `0` for the deck's USB 1 port and `1` for USB 2; a USB whose port
-cannot be identified is not read. Each call opens its own read-only connection, copies what
-it needs and closes it. Only then does it run the callbacks, on the caller's thread and
-inside the call; return non-zero to stop early. If the library file changes during the read,
-the call reads once more and then gives up (`-1`).
-
-| Returns | |
-|---|---|
-| `0` | done |
-| `1` | done, but the list was cut at 20,000 entries (one call doesn't copy more) |
-| `-1` | no library, the library kept changing, or refused (the reason is in the log) |
+| Return | Meaning |
+| --- | --- |
+| `0` | Done |
+| `1` | The list was capped at 20,000 entries |
+| `-1` | The read was refused, the USB library was unavailable or the database kept changing. See the mod log. |
 
 ```c
 static int count_one(const az_track *t, void *user)
 {
-    (void) t;
-    ++*(int *) user;
+    (void)t;
+    ++*(int *)user;
     return 0;
 }
 
-static int count_tracks(int stick, int playlist_id)   /* from your own thread */
+static int count_tracks(int stick, int playlist_id)
 {
-    int n = 0;
-    int r = C->lib_tracks(MOD_ID, stick, playlist_id, count_one, &n);
-    return r < 0 ? -1 : n;        /* 1 = cut at 20,000 tracks: n holds the first 20,000 */
+    int count = 0;
+    int status = C->lib_tracks(MOD_ID, stick, playlist_id, count_one, &count);
+    return status < 0 ? -1 : count;
 }
 ```
 
-**The library spool** lets a program of the mod's add to a USB's library without an eject or
-a restart.
+##### Plan Set on a USB playlist
+
+Check `AZ_HAS(core, on_plan_set)` and `AZ_HAS(core, plan_set_resolve)`.
+Register a handler with `on_plan_set` in `init()`. The core shows **PLAN SET** in
+the native **MENU** for a highlighted USB playlist or its track list. The core
+invokes the handler on the overlay thread after closing the menu.
+
+Copy the target record inside the callback. Use `plan_set_resolve` from a
+worker to qualify the copied target. Read `playlist_order` for the returned USB
+port and target playlist ID. Check that the order's `source_generation` and
+`library_id` match the resolved source. Treat the target mount as opaque.
+The handler can show a surface limited to `AZ_VIEW_BROWSE` and return to the
+playlist by releasing focus and hiding the surface.
+
+##### Ordered USB playlist edits
+
+Discover `library_service(AZ_LIBRARY_ABI)` and check each optional member with
+`AZ_LIB_HAS`. Run `playlist_order` and `playlist_children` on a mod worker.
+Set the output record's `size` and `version = AZ_DATA_VERSION`. The same
+initialization applies to each edit request and status result below.
+
+`playlist_order` takes the USB port, playlist ID, zero-based offset, output row
+array and capacity (0 to `AZ_PLAYLIST_PAGE_LIMIT`, 128). It returns the
+`total` row count and `returned` row count. Up to 20,000 entries can be read.
+Each track occurrence has its own `entry_id` and a one-based `position`. Before
+combining pages, check that `source_generation`, `library_id` and the whole-order
+`revision` match. Discard the collected pages and read again if they differ.
+
+Use `playlist_move` on a worker to move one occurrence. Set the request's
+`source_generation`, `library_id` and `revision` from the order, and its
+`entry_id` from the selected row. Supply the row's current position in `from`
+and its one-based final position in `to`. Use `playlist_move_status` to read
+the outcome.
+
+For example, this worker helper moves an occurrence already selected from
+the displayed order. Its caller stores the receipt on `AZ_PENDING`.
+
+```c
+static int move_entry(const az_library_v1 *library, uint32_t stick, uint32_t playlist_id,
+                      const az_playlist_order_v1 *order, const az_playlist_entry_v1 *entry,
+                      uint32_t final_position, uint64_t *receipt)
+{
+    if (!AZ_LIB_HAS(library, playlist_move) || !AZ_LIB_HAS(library, playlist_move_status))
+        return AZ_UNSUPPORTED;
+
+    const az_playlist_move_v1 request = {
+        .size = sizeof request,
+        .version = AZ_DATA_VERSION,
+        .stick = stick,
+        .playlist_id = playlist_id,
+        .from = entry->position,
+        .to = final_position,
+        .source_generation = order->source_generation,
+        .library_id = order->library_id,
+        .revision = order->revision,
+        .entry_id = entry->entry_id,
+    };
+    return library->playlist_move(MOD_ID, &request, receipt);
+}
+```
+
+The move, ordered copy and general edit APIs share one queue. Enable **Playlist
+Editing** before submitting. A submission that returns `AZ_PENDING` supplies
+an owner-scoped receipt. `AZ_BUSY` means another edit is in flight. Poll the
+matching status function with a correctly initialized result. `AZ_PENDING`
+means the result is still in flight. `AZ_OK` means the result is ready.
+Check the copied `status` and `outcome` fields for the OneLibrary result and
+`device_library` for Device Library sync. A later accepted edit replaces the
+retained result, and querying an obsolete or foreign receipt returns `AZ_STALE`.
+Read back the library before retrying after an uncertain result or a lost
+receipt.
+
+##### Ordered copy into a playlist folder
+
+Check `AZ_LIB_HAS` for `playlist_copy` and `playlist_copy_status`. From a worker, submit an
+`az_playlist_copy_v1` with the source identities and revision from `playlist_order`, the destination
+folder ID, parent ID and name from `lib_playlists`, and a complete permutation of one-based source
+positions. Use `0` for a folder whose parent is the USB root. The source and folder are on the same
+USB. The core copies the request on submission. Repeated tracks carry over as separate entries.
+
+`playlist_copy_status` reports `AZ_PLAYLIST_CREATED` in `outcome` and returns
+the new playlist ID and name when the write succeeds. The core creates
+`<source> (Set)` and adds a number if the name is taken. Read the destination
+folder before retrying an uncertain save.
+
+##### Playlist and folder edits
+
+Check `AZ_LIB_HAS` for `playlist_children`, `playlist_edit` and `playlist_edit_status`.
+Call `playlist_children` on a worker with the same paging parameters as `playlist_order`
+to get immediate children in USB order. Pass parent ID `0` for the USB root.
+The returned revision includes the parent and the entire child order. Pass the
+source generation, library ID and revision into `az_playlist_edit_v1`.
+Set `stick` and `kind` and leave unused fields zero. Set `name` to a nonempty
+NUL-terminated name when the operation takes one. For `REORDER`, the core
+copies `positions` before returning `AZ_PENDING`.
+
+| `AZ_PLAYLIST_EDIT_` operation | Source snapshot | Other request fields |
+| --- | --- | --- |
+| `NEW_PLAYLIST`, `NEW_FOLDER` | `playlist_children` for the parent | `parent_id`, `name` |
+| `RENAME` | `playlist_children` for the current parent | `parent_id`, `playlist_id`, `name` |
+| `DELETE` | `playlist_children` for the current parent | `parent_id`, `playlist_id`. Set `AZ_PLAYLIST_EDIT_RECURSIVE` to delete a folder and all its playlists and subfolders. Audio files stay on the USB. |
+| `MOVE_NODE` | `playlist_children` for the current parent | `parent_id`, `playlist_id`, one-based final `position` |
+| `REPARENT` | `playlist_children` for the current parent | `parent_id`, `playlist_id`, destination fields for a folder or root on the same USB |
+| `COPY` | `playlist_children` for the current parent | `parent_id`, `playlist_id`, destination fields for a folder or root on either USB |
+| `ADD_TRACK` | `playlist_order` | `playlist_id`, `track_id` on the same USB. Appends one occurrence. |
+| `REMOVE_TRACK` | `playlist_order` | `playlist_id`, `entry_id` and its one-based `position` |
+| `REORDER` | `playlist_order` | `playlist_id`, `count`, `positions` containing a full permutation of one-based source positions. The core saves the order in one transaction. |
+| `UNDO` | `playlist_children` for the USB root | Uses the latest on-deck undo entry when it belongs to this USB and its recorded rows still match. |
+
+For `REPARENT` and `COPY`, get `destination_generation`, `destination_library_id` and
+`destination_revision` from `playlist_children` for `destination_stick` and `destination_folder`.
+Poll the receipt with `playlist_edit_status` and refresh the source snapshots
+before another edit. `AZ_PLAYLIST_EDIT_APPLIED` means the OneLibrary edit
+committed. For a create or copy, `playlist_id` is the new item's ID. Cross-USB
+copies transfer files and library rows on the existing copy worker and have no
+undo entry. The core guide covers [library editing and cross-USB transfer limits](https://github.com/paixaop/xdj-az-mods/blob/main/docs/LIBRARY-EDITING.md).
+
+##### Library spool
+
+The library spool lets a mod's helper program add to a USB's library while it is mounted.
+Call `lib_spool_kick(id, stick)` to ask the core to apply the spool. It returns `0` when
+the request is accepted.
 
 - Write `<stick>/PIONEER/azspool/<name>.sql.tmp`, then rename it to `<name>.sql`.
 - Each line is one `INSERT [OR IGNORE] INTO` or `UPDATE` statement on the library tables
@@ -1055,28 +1171,71 @@ the decks for 250 ms.
 
 #### Source browser
 
-`source_service(AZ_SOURCE_ABI)` discovers the optional native SOURCE service. The initial implementation is available on XDJ-AZ firmware 2.00. Check `AZ_HAS(core, source_service)` before calling and `AZ_SOURCE_HAS` for each operation. A `NULL` service means the running core or firmware cannot expose a browser in the SOURCE screen’s library and service list.
+`source_service(AZ_SOURCE_ABI)` exposes mods in the native **SOURCE** list.
+Check the getter with `AZ_HAS` and each operation with `AZ_SOURCE_HAS`.
+The current implementation supports firmware 2.00. A `NULL` return means
+the service is unavailable. A returned table can expose the browser members
+while omitting the provider members.
 
-Use `register_provider` when it is available. It registers one source from `init()` with an `az_source_provider_v1` descriptor. The core copies the descriptor, name, and optional icon and owns the SOURCE row. The firmware renders the catalog, playlists, and search results and sends selected track loads through the core. The provider handles listing, searching, and obtaining audio.
+##### Catalog provider
 
-Return playlists and tracks in the supplied typed arrays. IDs must be stable within the provider, and display strings are NUL-terminated UTF-8. The core supplies zero-based offsets and a capacity of at most `AZ_SOURCE_PAGE_MAX`. Set `count` to the rows written and `has_more` to 1 if the list continues. An empty page succeeds with both fields zero. Callbacks run serially per provider on a core worker, where network and file I/O are allowed. The core can discard a result after the user changes views or replaces a load.
+Call `register_provider(id, &provider)` once from `init()`. Set
+`az_source_provider_v1.size`, a UTF-8 name of 1 to 31 bytes, a storage mode
+and all four callbacks. The core copies the descriptor, name and optional
+PNG icon (up to 128 × 128 and 16 KiB). Keep `user` valid for the
+registration. The firmware renders the source catalog, playlists and search
+results and routes selected track loads through the core.
 
-`prepare_track` receives the selected track and an empty staging directory. Write a complete seekable audio file directly inside that directory and return its absolute path, including the audio extension. The core owns the file after the callback returns. A provider selects `AZ_SOURCE_STREAMING` for a cache the core can evict after playback, or `AZ_SOURCE_IMPORT` to publish audio and analysis in the export library. A provider with a storage setting can call `set_storage_mode` on the overlay thread. The selected mode applies to subsequent load requests. The core returns `AZ_UNSUPPORTED` for modes unavailable in its native adapter.
+| Callback | What to return |
+| --- | --- |
+| `list_playlists` | A page of playlists in the catalog |
+| `playlist_tracks` | A page of tracks for the given opaque playlist ID |
+| `search` | A page of matching tracks for the given query |
+| `prepare_track` | The absolute path of a complete, seekable audio file with its audio extension, written directly inside the supplied empty staging directory |
 
-The provider operations are absent until a supported firmware adapter is installed. Existing mods that use custom source views can still use `register_browser`.
+Use stable, nonempty IDs scoped to the provider and NUL-terminated UTF-8
+strings. Page callbacks receive a zero-based offset and a capacity from 1 to
+`AZ_SOURCE_PAGE_MAX`. Fill up to that many rows. Set `count` to the number
+written and `has_more` to 1 if the list continues. Return `AZ_OK` with
+both fields zero for an empty page. Return a negative `AZ_*` status on failure.
 
-Call `register_browser` once per mod from `init()` with `az_source_browser_v1`. The core copies the name and optional transparent PNG, adds the source to the native service list, and owns the active selection. A second registration from the same mod returns `AZ_BUSY`. The core delivers `on_view` on the overlay thread. Show the appropriate surface on `AZ_SOURCE_VIEW_BROWSE` or `AZ_SOURCE_VIEW_SEARCH`. Hide it and release focus on `AZ_SOURCE_VIEW_HIDDEN`.
+Callbacks run serially per provider on a core worker and can do network and
+file I/O. Callback arguments and output buffers are borrowed through return.
+The core owns the staging directory and its contents after `prepare_track`
+returns. The core can discard a result after the user changes views or
+replaces a load.
 
-Check `AZ_SOURCE_HAS(source, show_view)` before supplying `on_query`. This opts into navigation through the firmware’s Browse and Search views. The core forwards the native Search keyboard’s edits to `on_query` on the overlay thread, as a borrowed UTF-8 string of at most 127 bytes. Keep your surfaces inside the area that your mod owns so the firmware can display its status controls, deck strip, and keyboard. Use `show_view` on the overlay thread to navigate programmatically. `AZ_SOURCE_VIEW_HIDDEN` requests the SOURCE screen. The mod supplies its own rows and actions and should do filesystem and network work on a worker.
+Select `AZ_SOURCE_STREAMING` for cached playback or `AZ_SOURCE_IMPORT` to
+publish audio and analysis in an export library. Call `set_storage_mode` on
+the overlay thread to change the mode for later loads. Unavailable modes
+return `AZ_UNSUPPORTED`.
+
+##### Custom source views
+
+Call `register_browser(id, &browser)` once from `init()` with a sized
+`az_source_browser_v1`. The core copies the name and optional transparent
+PNG, adds the source to **SOURCE** and owns the selection. A mod registers
+one source. A second browser or provider registration returns `AZ_BUSY`.
+
+The core delivers `on_view` on the overlay thread. Show the appropriate
+surface for `AZ_SOURCE_VIEW_BROWSE` or `AZ_SOURCE_VIEW_SEARCH`. Hide it and
+release focus for `AZ_SOURCE_VIEW_HIDDEN`. Supply `on_query` to opt into
+native Browse and Search navigation. Check `show_view` with `AZ_SOURCE_HAS`
+when using it. `on_query` receives borrowed UTF-8 text of at most 127 bytes
+on the overlay thread. Call `show_view` on the overlay thread while the
+source is selected. `AZ_SOURCE_VIEW_HIDDEN` requests the **SOURCE** screen.
+Keep your surface within the owned area and use a worker for file or network I/O.
 
 #### Native text entry
 
 Check `AZ_HAS(core, text_entry)`, then call `text_entry(id, &entry)` from the active mod screen
-or focused surface on the overlay thread. Set `entry.size` to `sizeof entry`, choose a title and
-a UTF-8 byte limit, and supply `on_result`. Optional strings prefill the field, label the
-action, and show a hint. A successful request copies those strings and opens the deck's
-software keyboard. The core accepts one prompt at a time and returns `AZ_UNSUPPORTED` when
-the native keyboard is unavailable for the firmware.
+or focused surface on the overlay thread. Set `entry.size` to `sizeof entry`,
+provide a title, and set `max_bytes` to a UTF-8 byte limit from 1 to
+`AZ_TEXT_ENTRY_MAX_BYTES` (255), excluding the NUL. Supply `on_result` and
+optional strings to prefill the field, label the action and show a hint.
+`AZ_OK` queues a prompt and copies those strings. `AZ_BUSY` means another
+prompt is open or in flight. `AZ_UNSUPPORTED` means the keyboard is
+unavailable. A refused request gives no callback.
 
 On submit, `on_result(AZ_OK, text, user)` receives the value. Return a validation message to
 keep editing or `NULL` to accept. The callback runs on the overlay thread. Copy the text if it
@@ -1207,8 +1366,8 @@ Keep it to microseconds, with no services except a rare `log` (queued) and no lo
 
 ## Versioning and `AZ_HAS`
 
-`az_core_v1` only grows at the end. A mod built against a newer header can run on an older
-core that lacks the newest services, and checks before calling one:
+`az_core_v1` only grows at the end within an ABI. A mod can run on another core
+with the same ABI and a smaller table. Check for each optional function before calling it:
 
 ```c
 char buf[96];
@@ -1221,34 +1380,56 @@ if (AZ_HAS(C, deck_title))
 contain `field` and the entry is not `NULL`. A mod that cannot work without a service checks
 it in `init` and returns non-zero with a log line naming it.
 
-A change that is not append-only gets a new ABI number (`AZ_MOD_ABI`), and the core
-refuses mods built for a different one, showing the reason in the Mod Menu.
+A binary-incompatible change increments `AZ_MOD_ABI`. The mod descriptor and
+the package manifest's `api` must match the target core's ABI. Rebuild ABI 1
+mods with this SDK before using them with an ABI 2 core.
 
 ## Track data and native services
 
-Check each getter with `AZ_HAS` and use the member guard on the returned table.
+Check the getter with `AZ_HAS`. Pass the ABI constant for that service. A
+`NULL` return means the service is unavailable for that ABI or firmware.
+Check each function with its member guard before calling it. For example, to
+require stored track requests and releases during initialization:
 
-- `library_service(AZ_LIBRARY_ABI)` provides USB library reads, stored snapshots,
-  waveform windows, timing helpers and stored-data events. Use `AZ_LIB_HAS`.
-- `observation_service(AZ_OBSERVATION_ABI)` provides copied live state,
-  coherent command targets and deck-status subscriptions. Use `AZ_OBSERVATION_HAS`.
-- `command_service(AZ_COMMANDS_ABI)` manages command ownership, cancellation
-  and completion. Use `AZ_COMMANDS_HAS`.
+```c
+if (!AZ_HAS(core, library_service))
+    return 1;
+const az_library_v1 *library = core->library_service(AZ_LIBRARY_ABI);
+if (!AZ_LIB_HAS(library, track_request) || !AZ_LIB_HAS(library, track_release))
+    return 1;
+```
 
-See the [track data guide](13-track-data.md) for service contracts.
-`on_data_event` reports [stored ticket changes](13-track-data.md#callback-delivery)
-on the UI thread. Asynchronous commands acknowledge a validated TERMINAL and
-keep callback context through RELEASED. See
-[asynchronous command ownership](13-track-data.md#asynchronous-command-ownership).
+Check the capabilities and availability of the actual source or loaded deck
+before acting. A function pointer can be present when the current source
+cannot supply a field or run an operation.
 
-The [core analysis service](18-track-analysis.md) owns decoding, phrase/vocal
-computation, bounded workers, native publication and linking. Discover it with
-`analysis_service(AZ_ANALYSIS_ABI)` and check `AZ_ANALYSIS_HAS` for each member.
-Requests select qualified sources, components and execution settings; status distinguishes
-admission, saved components and final publication outcomes. Results and vocal intervals
-are copied into caller buffers. No model, decoder, source locator or raw publication
-packet crosses the SDK boundary. The [analysis client](../examples/analysis-client)
-exercises computation and result retrieval through this service.
+| Getter | Member guard | Client guide |
+| --- | --- | --- |
+| `library_service(AZ_LIBRARY_ABI)` | `AZ_LIB_HAS` | [Stored track data and timing](13-track-data.md), [playlist reads and edits](#the-library-on-a-usb) |
+| `observation_service(AZ_OBSERVATION_ABI)` | `AZ_OBSERVATION_HAS` | [Live reads and command targets](13-track-data.md#observations-events-and-commands), [deck status subscriptions](17-deck-status.md) |
+| `command_service(AZ_COMMANDS_ABI)` | `AZ_COMMANDS_HAS` | [Command submission, acknowledgement and cleanup](13-track-data.md#asynchronous-command-ownership) |
+| `analysis_service(AZ_ANALYSIS_ABI)` | `AZ_ANALYSIS_HAS` | [Analysis requests, completion and result buffers](18-track-analysis.md), [analysis client](https://github.com/paixaop/az-mods-sdk/tree/main/examples/analysis-client) |
+| `beatport_login_service(AZ_BEATPORT_LOGIN_ABI)` | `AZ_BEATPORT_LOGIN_HAS` | [Beatport login service](#beatport-login-service) |
+| `source_service(AZ_SOURCE_ABI)` | `AZ_SOURCE_HAS` | [Native source browser and catalog providers](#source-browser) |
+
+## Public helpers
+
+Include [`azmod-data-helpers.h`](https://github.com/paixaop/az-mods-sdk/blob/main/include/azmod-data-helpers.h)
+for the inline record readers. The readers return 1 on success and leave
+their outputs untouched on failure. They do not call the core.
+
+| Helper | When to use it |
+| --- | --- |
+| `az_data_covers` | Check that a record's size covers the field you need before reading an appended member. Check the record's version separately. |
+| `az_read_native_load_target` | Read a verified native load generation from a copied deck snapshot. Pass the expected deck and current monotonic nanoseconds. Use `command_target` when you need the cue revision and capabilities from the same load. |
+| `az_read_loop_engaged`, `az_read_loop_bounds` | Read working loop state from a copied deck snapshot. Pass the expected deck and current monotonic nanoseconds. |
+| `az_read_event_loop`, `az_read_event_loop_engaged`, `az_read_event_loop_point` | Read the loop topic or its validated fields during a deck-status callback. The topic pointer is borrowed. Use the field readers or inspect field receipts before using individual values. |
+| `az_read_phrase_transition` | Copy a confirmed departure and arrival during a deck-status CHANGE callback. Set the output record's `size` first. |
+| `az_command_result_matches` | Check a reply's size, version, request ID and outcome range before interpreting it. [Asynchronous commands](13-track-data.md#asynchronous-command-ownership) require additional checks before acknowledgement and cleanup. |
+
+Use [`compare_timestamps()`](13-track-data.md#timing-precision-and-invalid-clocks)
+from [`azmod-timestamps.h`](https://github.com/paixaop/az-mods-sdk/blob/main/include/azmod-timestamps.h)
+to compare timestamps in the same clock and units.
 
 ## Beatport login service
 

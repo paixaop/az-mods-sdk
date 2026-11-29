@@ -4,11 +4,15 @@ A deck finds mods through repositories: public GitHub repositories (or any `http
 host) with a repository file, `azmods-repo.json`. Publishing a version takes two things: a `.azmod`
 package attached to a release, and an entry for it in the repository file on the default branch.
 
+The current on-deck repository installer accepts `api: 1`. This SDK builds ABI 2
+packages. Users with the matching core can [stage the unpacked build from USB](04-testing.md#by-copying-it-to-the-usb)
+and approve it on the deck. Document this installation route in your release.
+
 | Route | Users get the mod by | Needs |
 |---|---|---|
-| a repository | adding it once, then **Browse** | the release and the repository file, nothing else |
-| the [Mod Index](#the-mod-index) (optional) | **Browse**, with nothing to add: every deck and the desktop app read the list by default | the same repository, plus a pull request to [az-mods-index](https://github.com/Kyle-Hosman/az-mods-index) |
-| a package file | copying it to the USB by hand ([Testing on your deck](04-testing.md#by-copying-it-to-the-usb)) | the `.azmod`; the deck asks **New mod found: allow?** |
+| a repository | adding it once, then **Browse** | release, repository file and a compatible package installer |
+| the [Mod Index](#the-mod-index) (optional) | **Browse**, with the repository already listed | the same repository, plus a pull request to [az-mods-index](https://github.com/Kyle-Hosman/az-mods-index) |
+| a package file | unpacking it to the USB by hand ([Testing on your deck](04-testing.md#by-copying-it-to-the-usb)) | a `.azmod` for the core's ABI, followed by **New mod found: allow?** |
 
 ## How a deck reads a repository
 
@@ -20,7 +24,7 @@ package attached to a release, and an entry for it in the repository file on the
 2. The deck downloads `https://raw.githubusercontent.com/owner/repo/HEAD/azmods-repo.json`,
    the repository file on the default branch.
 3. **Browse** shows each mod with the icon, name and author from its entry in the repository file.
-4. On install, the deck downloads the entry's `package`, checks its `size` and `sha256`
+4. With a compatible package installer, the deck downloads the entry's `package`, checks its `size` and `sha256`
    against the entry, unpacks it into `MODS/community-mods/<id>/` on the USB, checks its
    `azmod.json`, approves that build on this deck, and offers **Reload now**.
 
@@ -126,6 +130,11 @@ git push -u origin main
 gh repo create your-name/beat-counter --public --source . --push
 ```
 
+Before pushing the first release tag, edit `.github/workflows/release.yml`.
+Set `SDK_REPO: "paixaop/az-mods-sdk"` and set `SDK_REF` to the pushed
+commit you built and tested with. Get the commit ID with `git rev-parse HEAD`
+from the SDK checkout. The template defaults point to upstream.
+
 Then, for each release:
 
 ```sh
@@ -147,7 +156,8 @@ The tag is `<id>-<version>` or `v<version>`, matching `azmod.json`. The workflow
 
 | Setting in the workflow | |
 |---|---|
-| `SDK_REF` | the SDK release it builds with (`azmod-pack --version` prints the local one); keep it at the version the mod was built and tested with. If `SDK_REF` is not a tag or branch of the SDK repository, the workflow's first step fails and names it |
+| `SDK_REPO` | the SDK repository to check out. Use `paixaop/az-mods-sdk` for the ABI 2 build. |
+| `SDK_REF` | a full commit ID, tag or branch in `SDK_REPO`. Pin the commit the mod was built and tested with. |
 | `MOD_DIR` | the folder with `azmod.json` and the Makefile |
 | `UPDATE_INDEX` | `"true"` to commit the entry |
 | `runs-on` | `ubuntu-latest` builds arm64 through QEMU; public repositories can use `ubuntu-24.04-arm` and drop the QEMU step |
@@ -202,7 +212,9 @@ the repository file changes. Release a new version instead.
 For a test server with its own certificate authority (for example, the examples'
 `serve-local.py`), pass `--cafile PATH/ca.pem` to add that CA to the system's.
 
-Then add the repository on a deck and install from it ([Testing on your deck](04-testing.md)).
+On an ABI 2 core with the current installer, test the released package by
+[unpacking it onto the USB](04-testing.md#by-copying-it-to-the-usb).
+Test installing from Browse on builds with an ABI 2-compatible installer.
 
 ## The repository file entry
 
@@ -262,7 +274,7 @@ objects and no repeated keys.
 | `description` | no | plain text for the mod's page, newlines allowed. The deck shows the first 599 bytes as one paragraph; the desktop app shows all of it |
 | `license` | yes | the source's license: `GPL-3.0-only` (the template's) or `GPL-3.0-or-later` ([License](01-getting-started.md#license)) |
 | `source` | yes | public `https://` URL of the source |
-| `api` | yes | `1`, the ABI this SDK builds for |
+| `api` | yes | `2`, the ABI this SDK builds for. This must match the target core's `AZ_MOD_ABI`. |
 | `firmware` | yes | `["any"]` alone, or `ep147-` tags ([Hooks and firmware tags](05-hooks-and-firmware.md)) |
 | `hooks` | yes | `true` only with tags; `false` for `["any"]` |
 | `min_core` | no | the lowest AZ-MODS version the mod needs (`AZ_CORE_VERSION` in `azmod-mod.h`) |
@@ -330,7 +342,7 @@ prints the SDK version.
 
 ### What `validate` checks
 
-| Check | Also refused by a deck |
+| Check | Refused by the deck loader |
 |---|---|
 | `azmod.json`: fields, types, lengths and formats above | yes |
 | an aarch64 ELF shared library with its section table | yes |
@@ -342,7 +354,7 @@ prints the SDK version.
 | the library is at most 16 MB | yes |
 | no RPATH or RUNPATH, no text relocations | |
 | the icon: a 256x256 PNG the deck can show | |
-| `assets/`: the package limits above | at install |
+| `assets/`: the package limits above | package installer only |
 
 Warnings are allowed but worth fixing: constructors beyond the compiler's own, a library that
 names `/home/root/settings` (the deck's small settings partition), the template's placeholder

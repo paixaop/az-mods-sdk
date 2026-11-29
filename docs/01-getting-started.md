@@ -1,8 +1,9 @@
 # Getting started
 
-Mods load into EP147, the deck's main program. Users install them and switch them on from the
-deck (Mod Menu > Community Mods). A mod is packed as one `.azmod` file and published as a
-GitHub release. The package holds three files:
+Mods load into EP147, the deck's main program. Users approve them and switch them
+on in **Mod Menu > Community Mods**. For the current ABI 2 core, install by
+[copying the unpacked build to the USB](04-testing.md#by-copying-it-to-the-usb).
+A mod package holds at least these three files:
 
 | File | Contents |
 |---|---|
@@ -25,14 +26,15 @@ The service table reaches these parts of the deck:
 | Mod Menu | rows in the main list, and a page of the mod's own |
 | Surfaces | overlays: opaque rectangles the mod paints over EP147's screen, on the views it names |
 | Deck state and events | what is loaded and playing, the beat grid, load / eject / play / stop |
-| Library | the rekordbox library on each USB, read-only |
+| Library | saved rekordbox OneLibrary data and optional playlist editing on each USB |
 | Audio | each deck's output, before the hardware mixer |
 | Control buses and touch | deck and mixer frames, the 1280x800 touch screen |
 | Settings | per-mod values kept across updates |
 | Logs | a capped log file per mod |
 | Other programs | launch a program, or hand it the screen and controls |
 
-The [API reference](API.md) documents every function.
+The [API reference](API.md) helps you find a function by task and check its
+thread, inputs and result lifetime.
 
 ## Services or hooks
 
@@ -41,7 +43,7 @@ the deck program itself behaves.
 
 | | What it does | Runs on | After a new official firmware |
 |---|---|---|---|
-| Services | everything in the table above | every firmware AZ-MODS supports (`"firmware": ["any"]`) | keeps working once AZ-MODS supports that firmware |
+| Services | everything in the table above | firmware supported by the core and the services the mod needs (`"firmware": ["any"]`) | check optional services and their capabilities at runtime |
 | Hooks | changes EP147's own behavior | the exact firmware build it was made for | needs its addresses found again, and a new release |
 
 Hooks are covered in [Hooks and firmware tags](05-hooks-and-firmware.md). To help keep a mod
@@ -49,7 +51,7 @@ stable, see the [Guidelines](GUIDELINES.md).
 
 ## What you need
 
-An XDJ-AZ with AZ-MODS 1.2.3 or newer, and Docker. The build runs in a container, so there is
+An XDJ-AZ running an ABI 2 build of AZ-MODS, and Docker. The build runs in a container, so there is
 no cross-compiler to install and every machine produces the same bytes.
 [Set up your environment](02-setup.md) has the rest for each OS.
 
@@ -62,9 +64,10 @@ system once ([details](08-emulator.md)).
 
 | Repository | Contents |
 |---|---|
-| [xdj-az-mods](https://github.com/Kyle-Hosman/xdj-az-mods) | AZ-MODS releases, issues and source, including the mod loader |
+| [xdj-az-mods](https://github.com/paixaop/xdj-az-mods) | The matching AZ-MODS core and its documentation |
 | [xdj-az-emu](https://github.com/Kyle-Hosman/xdj-az-emu) | the XDJ-AZ emulator |
-| [az-mods-sdk](https://github.com/Kyle-Hosman/az-mods-sdk) | `azmod-mod.h`, the build container, the template mod, `azmod-pack`, these guides |
+| [az-mods-sdk](https://github.com/paixaop/az-mods-sdk) | Public headers, build container, template, packaging tool and this guide |
+| [az-mods](https://github.com/paixaop/az-mods) | Community mods that use this SDK |
 | [az-mods-examples](https://github.com/Kyle-Hosman/az-mods-examples) | example mods covering the services, with a host test harness |
 | [az-mods-index](https://github.com/Kyle-Hosman/az-mods-index) | the Mod Index: repositories every deck shows by default (optional for publishing) |
 

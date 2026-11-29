@@ -50,6 +50,10 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
+case $PASSES in
+    *[![:space:]]*) ;;
+    *) echo "select at least one pass: plain, asan or tsan" >&2; exit 2 ;;
+esac
 [ $# -gt 0 ] || [ "$CONTROLS" = 1 ] || { echo "nothing to run: give a MOD or --controls" >&2; usage; }
 for m in "$@"; do
     case $m in *:*:*) ;; *) echo "bad MOD (want ID:RATE:SOURCE[,SOURCE...]): $m" >&2; exit 2 ;; esac
@@ -83,25 +87,36 @@ FAILED=0
 note() { printf '%s\n' "$*"; }
 bad() { note "MISMATCH: $*"; FAILED=1; }
 
-# expect_pass LABEL OUTFILE: every CHECK line must be PASS or NOT-MEASURED, and no-crash ran
+# expect_pass LABEL OUTFILE STATUS: require a successful process and report
 expect_pass() {
     if grep -q '^CHECK .* FAIL' "$2"; then
         bad "$1: $(grep '^CHECK .* FAIL' "$2" | tr '\n' ';')"
         grep -E 'Sanitizer|runtime error|^    #[0-9]|^    FAIL' "$2" | head -20 || true
     fi
-    grep -q '^CHECK no-crash PASS' "$2" || bad "$1: no-crash did not report PASS"
+    [ "$3" -eq 0 ] || bad "$1: harness exited $3"
+    grep -qx 'CHECK no-crash PASS' "$2" || bad "$1: no-crash did not report PASS"
     unmeasured=$(grep '^CHECK .* NOT-MEASURED' "$2" | cut -d' ' -f2 | tr '\n' ' ' | sed 's/ $//' || true)
     note "$1: $(grep -c '^CHECK .* PASS' "$2" || true) checks passed${unmeasured:+, not measured: $unmeasured}"
 }
 
-# instrumented FILE SYMBOL: FILE references the sanitizer runtime (SYMBOL is a prefix)
+# Include the probe only in sanitizer test artifacts. Use the same compiler
+# invocation as the actual code so a dropped flag also disables its probe.
+compile() {
+    [ -z "$SYMS" ] || set -- -include "$HERE/sanitizer_probe.h" "$@"
+    # shellcheck disable=SC2086
+    $CC $SAN $WARN "$@"
+}
+
+# instrumented FILE: FILE has references to every runtime expected for this pass
 instrumented() {
-    nm "$1" 2>/dev/null | grep -q "$2" || bad "$(basename "$1") is not instrumented ($2 not found)"
+    for symbol in $SYMS; do
+        nm "$1" 2>/dev/null | grep -q "$symbol" || bad "$(basename "$1") is not instrumented ($symbol not found)"
+    done
 }
 
 # caught LABEL OUTFILE PATTERN: a planted fault must fail no-crash with PATTERN in the report
 caught() {
-    if grep -q '^CHECK no-crash FAIL' "$2" && grep -q "$3" "$2"; then
+    if [ "$run_status" -eq 1 ] && grep -q '^CHECK no-crash FAIL' "$2" && grep -q "$3" "$2"; then
         note "control $1: caught ($(grep -m1 "$3" "$2" | sed 's/^[= 0-9]*//' | cut -c1-90))"
     else
         bad "control $1: NOT caught"
@@ -111,12 +126,12 @@ caught() {
 
 for pass in $PASSES; do
     case $pass in
-        plain) SAN="-O2"; SYM=""; ENV="" ;;
+        plain) SAN="-O2"; SYMS=""; ENV="" ;;
         asan)  SAN="-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-               SYM="__asan_"
+               SYMS="__asan_report_load1 __ubsan_handle_add_overflow"
                ENV="ASAN_OPTIONS=exitcode=86:detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1" ;;
         tsan)  SAN="-g -O1 -fsanitize=thread"
-               SYM="__tsan_"
+               SYMS="__tsan_read1"
                ENV="TSAN_OPTIONS=halt_on_error=1:exitcode=66" ;;
         *) echo "unknown pass: $pass" >&2; exit 2 ;;
     esac
@@ -124,9 +139,11 @@ for pass in $PASSES; do
     D=$B/$pass
     mkdir -p "$D"
     # shellcheck disable=SC2086
-    $CC $SAN $WARN -fno-omit-frame-pointer -I"$INC" $HFLAGS -rdynamic -o "$D/harness" \
-        "$HERE/harness.c" $LIBS
-    [ -z "$SYM" ] || instrumented "$D/harness" "$SYM"
+    compile -fno-omit-frame-pointer -I"$INC" $HFLAGS -c "$HERE/harness.c" -o "$D/harness.o"
+    # Check the object before linking in a library that exports sanitizer symbols.
+    instrumented "$D/harness.o"
+    # shellcheck disable=SC2086
+    $CC $SAN -rdynamic -o "$D/harness" "$D/harness.o" $LIBS
 
     # iocount.so counts file, process, network and heap calls from the mod's callbacks.
     # The sanitizers bring their own allocator, so it is preloaded in the plain pass only.
@@ -144,29 +161,29 @@ for pass in $PASSES; do
 
     # run ID SO RATE OUT [--functional]
     run() {
+        run_status=0
         # shellcheck disable=SC2086
-        env $ENV $PRE "$D/harness" "$2" "$1" "$3" ${5:-} > "$4" 2>&1 || true
+        env $ENV $PRE "$D/harness" "$2" "$1" "$3" ${5:-} > "$4" 2>&1 || run_status=$?
     }
 
     for m in "$@"; do
         id=${m%%:*}; rest=${m#*:}; rate=${rest%%:*}; srcs=$(printf '%s' "${rest#*:}" | tr ',' ' ')
         # shellcheck disable=SC2086
-        # shellcheck disable=SC2086
-        $CC $SAN $WARN $MODFLAGS $SHARED -o "$D/$id.so" $srcs $LIBS
-        [ -z "$SYM" ] || instrumented "$D/$id.so" "$SYM"
+        compile $MODFLAGS $SHARED -o "$D/$id.so" $srcs $LIBS
+        instrumented "$D/$id.so"
         run "$id" "$D/$id.so" "$rate" "$D/$id.out" $FUNC
-        expect_pass "$id ($pass)" "$D/$id.out"
+        expect_pass "$id ($pass)" "$D/$id.out" "$run_status"
     done
 
     [ "$CONTROLS" = 1 ] || continue
     planted() {
         # shellcheck disable=SC2086
-        $CC $SAN $WARN $MODFLAGS $SHARED -DFAULT="$1" -o "$D/planted-$1.so" "$HERE/planted.c" $LIBS
-        [ -z "$SYM" ] || instrumented "$D/planted-$1.so" "$SYM"
+        compile $MODFLAGS $SHARED -DFAULT="$1" -o "$D/planted-$1.so" "$HERE/planted.c" $LIBS
+        instrumented "$D/planted-$1.so"
         run planted "$D/planted-$1.so" 1 "$D/planted-$1.out"
     }
     planted 0
-    expect_pass "control none ($pass)" "$D/planted-0.out"
+    expect_pass "control none ($pass)" "$D/planted-0.out" "$run_status"
     case $pass in
         plain)
             for f in 1:no-crash 2:draw-area 3:draw-context 4:text-size 5:no-io 6:no-alloc \
@@ -177,10 +194,10 @@ for pass in $PASSES; do
                 esac
                 planted "$n"
                 fails=$(grep '^CHECK .* FAIL' "$D/planted-$n.out" | cut -d' ' -f2 | tr '\n' ' ' | sed 's/ $//' || true)
-                if [ "$fails" = "$want" ]; then
+                if [ "$run_status" -eq 1 ] && [ "$fails" = "$want" ]; then
                     note "control $want: caught ($(grep "^CHECK $want FAIL" "$D/planted-$n.out" | cut -d' ' -f4- | cut -c1-80))"
                 else
-                    bad "control $want: expected only '$want' to fail, got '${fails:-nothing}'"
+                    bad "control $want: expected exit 1 and only '$want' to fail, got exit $run_status and '${fails:-nothing}'"
                 fi
             done ;;
         asan)
